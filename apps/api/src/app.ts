@@ -212,9 +212,16 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
 
   const app = Fastify({ logger: false });
 
+  const allowedOrigins =
+    opts.corsOrigins ??
+    (process.env.CORS_ORIGINS?.split(',').map((s) => s.trim()) ?? [
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+    ]);
+
   await app.register(cookie);
   await app.register(cors, {
-    origin: opts.corsOrigins ?? (process.env.CORS_ORIGINS?.split(',').map((s) => s.trim()) ?? ['http://localhost:3000']),
+    origin: allowedOrigins,
     credentials: true,
   });
   await app.register(rateLimit, {
@@ -608,12 +615,22 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     const ctx = await requireAuthorizedAudit(req, reply, req.params.auditId);
     if (!ctx) return;
 
-    reply.raw.writeHead(200, {
+    const reqOrigin = req.headers.origin;
+    const sseHeaders: Record<string, string> = {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
-    });
+      Vary: 'Origin',
+    };
+    if (reqOrigin && allowedOrigins.includes(reqOrigin)) {
+      sseHeaders['Access-Control-Allow-Origin'] = reqOrigin;
+      sseHeaders['Access-Control-Allow-Credentials'] = 'true';
+    }
+
+    reply.hijack();
+    reply.raw.writeHead(200, sseHeaders);
+    reply.raw.write(': connected\n\n');
 
     const sendEvent = (event: AuditProgressEvent) => {
       reply.raw.write(`id: ${event.id}\n`);

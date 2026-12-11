@@ -152,6 +152,16 @@ export default function AuditDashboardPage() {
     loadData();
   }, [loadData]);
 
+  // Resilient periodic sync while audit is actively running
+  useEffect(() => {
+    const status = results?.audit.status;
+    if (!status || ['completed', 'failed', 'cancelled'].includes(status)) return;
+    const timer = setInterval(() => {
+      loadData();
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [results?.audit.status, loadData]);
+
   // Real-time SSE connection with automatic replay and state sync
   useEffect(() => {
     if (!id) return;

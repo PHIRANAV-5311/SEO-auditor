@@ -51,11 +51,16 @@ describe('Integration: Real-Time SSE Progress Replay & Reconnection', () => {
         guestSessionToken: string;
       };
 
-      // Connect SSE stream and collect events until done
+      // Connect SSE stream with cross-origin Origin header and verify CORS + SSE headers
       const sseRes = await fetch(`${apiAddr}/api/audits/${audit.id}/progress`, {
-        headers: { Authorization: `Bearer ${guestSessionToken}` },
+        headers: {
+          Authorization: `Bearer ${guestSessionToken}`,
+          Origin: 'http://localhost:3000',
+        },
       });
       expect(sseRes.status).toBe(200);
+      expect(sseRes.headers.get('access-control-allow-origin')).toBe('http://localhost:3000');
+      expect(sseRes.headers.get('access-control-allow-credentials')).toBe('true');
       expect(sseRes.headers.get('content-type')).toContain('text/event-stream');
       const sseText = await sseRes.text();
       expect(sseText).toContain('event: progress');
