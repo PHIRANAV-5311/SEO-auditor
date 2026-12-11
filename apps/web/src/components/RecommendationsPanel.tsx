@@ -104,20 +104,20 @@ export function RecommendationsPanel({
                   </div>
                 </div>
 
-                <div className="mt-3 grid grid-cols-1 gap-2 text-xs text-slate-400 md:grid-cols-2">
-                  <div>
+                <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-xs text-slate-400 md:grid-cols-2">
+                  <div className="min-w-0 break-words">
                     <span className="text-slate-300 font-medium">Evidence: </span>
                     {rec.evidenceSummary}
                   </div>
-                  <div>
+                  <div className="min-w-0 break-words">
                     <span className="text-slate-300 font-medium">Recommended Fix: </span>
                     {rec.recommendedFix}
                   </div>
-                  <div>
+                  <div className="min-w-0 break-words">
                     <span className="text-slate-300 font-medium">Affected Pages: </span>
                     {rec.affectedPagesCount} ({rec.sampleUrlsJson.slice(0, 2).join(', ')})
                   </div>
-                  <div>
+                  <div className="min-w-0 break-words">
                     <span className="text-slate-300 font-medium">Verification: </span>
                     {rec.verificationMethod} ({rec.confidence} confidence · {rec.difficulty} effort)
                   </div>
