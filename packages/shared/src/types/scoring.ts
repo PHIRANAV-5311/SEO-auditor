@@ -11,7 +11,7 @@ export interface RubricVersionDefinition {
 export const CURRENT_RUBRIC: RubricVersionDefinition = {
   version: '4.0.0',
   effectiveDate: '2026-01-01',
-  description: 'SEO Auditor V4 internal auditing rubric (not an official Google ranking score)',
+  description: 'SEONEXA V4 internal auditing rubric (not an official Google ranking score)',
   weights: {
     technical: 0.3,
     onpage: 0.3,

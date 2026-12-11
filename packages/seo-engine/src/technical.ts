@@ -42,7 +42,7 @@ function makeFinding(
     confidence: 'HIGH',
     confidenceExplanation: 'Directly measured from HTTP response, headers, or parsed HTML/DOM.',
     detectionMethod: 'Deterministic HTTP/DOM inspection',
-    source: 'SEOAuditor Technical Analyzer',
+    source: 'SEONEXA Technical Analyzer',
     isHeuristic: rule.isHeuristic,
     affectedUrl,
     evidence,

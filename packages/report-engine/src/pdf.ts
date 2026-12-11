@@ -29,8 +29,8 @@ export async function generateAuditPdfBuffer(input: PdfReportInput): Promise<Buf
       size: 'A4',
       margins: { top: 48, bottom: 48, left: 48, right: 48 },
       info: {
-        Title: `SEO Auditor Report - ${input.targetUrl}`,
-        Author: 'SEO Auditor V4',
+        Title: `SEONEXA Report - ${input.targetUrl}`,
+        Author: 'SEONEXA V4',
       },
     });
 
@@ -48,7 +48,7 @@ export async function generateAuditPdfBuffer(input: PdfReportInput): Promise<Buf
 
     // Header Banner
     doc.rect(0, 0, 595.28, 92).fill('#0A0A0A');
-    doc.font('Helvetica-Bold').fontSize(20).fillColor('#00F0FF').text('SEO AUDITOR', 48, 26);
+    doc.font('Helvetica-Bold').fontSize(20).fillColor('#00F0FF').text('SEONEXA', 48, 26);
     doc.font('Helvetica').fontSize(10).fillColor('#E2E8F0').text('Website SEO & AI Search Readiness Report', 48, 52);
     doc.font('Helvetica').fontSize(9).fillColor('#94A3B8').text(`Audit ID: ${input.auditId}`, 350, 30, { align: 'right', width: 197 });
     doc.text(`Generated: ${input.auditDateIso}`, 350, 46, { align: 'right', width: 197 });

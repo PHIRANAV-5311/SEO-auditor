@@ -32,7 +32,7 @@ export interface HttpFetchOptions {
 }
 
 const DEFAULT_USER_AGENT =
-  process.env.CRAWLER_USER_AGENT ?? 'SEOAuditorBot/1.0 (+https://seoauditor.example.com/crawler)';
+  process.env.CRAWLER_USER_AGENT ?? 'SEONEXABot/1.0 (+https://seonexa.example.com/crawler)';
 
 async function singlePinnedRequest(
   targetUrl: string,

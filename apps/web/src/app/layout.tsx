@@ -6,7 +6,7 @@ import { Providers } from '@/components/Providers';
 import { Navbar } from '@/components/Navbar';
 
 export const metadata: Metadata = {
-  title: 'SEO AUDITOR — Website SEO & AI Search Readiness Intelligence',
+  title: 'SEONEXA — Website SEO & AI Search Readiness Intelligence',
   description:
     'Analyze technical SEO, website performance, content quality, and AI search readiness in one complete audit.',
 };

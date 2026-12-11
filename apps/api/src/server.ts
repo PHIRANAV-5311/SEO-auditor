@@ -30,7 +30,7 @@ async function main() {
 
   const port = Number(process.env.API_PORT ?? process.env.PORT ?? 4000);
   await app.listen({ port, host: '0.0.0.0' });
-  console.log(`SEO Auditor API listening on http://0.0.0.0:${port} (db=${dbConn.driver}, queue=${redisUrl ? 'bullmq' : 'in-process'})`);
+  console.log(`SEONEXA API listening on http://0.0.0.0:${port} (db=${dbConn.driver}, queue=${redisUrl ? 'bullmq' : 'in-process'})`);
 
   const shutdown = async () => {
     await app.close();

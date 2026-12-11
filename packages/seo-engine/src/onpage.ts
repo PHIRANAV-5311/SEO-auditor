@@ -80,7 +80,7 @@ function makeOnPageFinding(
     confidence: 'HIGH',
     confidenceExplanation: 'Directly verified in parsed HTML/rendered DOM elements.',
     detectionMethod: 'DOM element and content extraction',
-    source: 'SEOAuditor On-Page Analyzer',
+    source: 'SEONEXA On-Page Analyzer',
     isHeuristic: rule.isHeuristic,
     affectedUrl,
     evidence,

@@ -69,7 +69,7 @@ async function startWorker() {
     res.end();
   });
   server.listen(port, '0.0.0.0', () => {
-    console.log(`SEO Auditor Worker running (health :${port}, queue ${AUDIT_QUEUE_NAME})`);
+    console.log(`SEONEXA Worker running (health :${port}, queue ${AUDIT_QUEUE_NAME})`);
   });
 
   const shutdown = async () => {

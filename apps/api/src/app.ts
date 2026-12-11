@@ -231,7 +231,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
   await app.register(swagger, {
     openapi: {
       info: {
-        title: 'SEO Auditor V4 API',
+        title: 'SEONEXA V4 API',
         description: 'Production-grade SEO & AEO Website Intelligence API',
         version: '4.0.0',
       },

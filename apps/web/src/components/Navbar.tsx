@@ -44,7 +44,7 @@ export function Navbar() {
             <ShieldCheck className="h-4 w-4" />
           </div>
           <span className="font-display text-base font-bold tracking-wider text-white">
-            SEO <span className="text-[#00F0FF]">AUDITOR</span>
+            SEO<span className="text-[#00F0FF]">NEXA</span>
           </span>
         </Link>
 

@@ -175,7 +175,7 @@ export function calculateOverallScores(input: ScoringInput): OverallScoreResult 
     pillarScores,
     aeoReadinessScore: input.aeoScoreBreakdown,
     methodologyDisclaimer:
-      'SEO Health Score is an internal SEO Auditor v4.0.0 rubric weighted across measured pillars. It is not an official Google score or ranking factor.',
+      'SEO Health Score is an internal SEONEXA v4.0.0 rubric weighted across measured pillars. It is not an official Google score or ranking factor.',
     calculatedAt: input.calculatedAt ?? new Date().toISOString(),
   };
 }

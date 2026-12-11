@@ -137,7 +137,7 @@ export function analyzeAeoReadiness(params: {
       confidence: 'HIGH',
       confidenceExplanation: 'Directly evaluated from site robots.txt rules against documented AI search tokens.',
       detectionMethod: 'Robots.txt token matching',
-      source: 'SEOAuditor AEO Engine',
+      source: 'SEONEXA AEO Engine',
       isHeuristic: false,
       affectedUrl: `${params.seedOrigin}/robots.txt`,
       evidence: {
@@ -164,7 +164,7 @@ export function analyzeAeoReadiness(params: {
       confidence: 'HIGH',
       confidenceExplanation: 'HTTP request to /llms.txt did not return HTTP 200.',
       detectionMethod: 'HTTP GET /llms.txt',
-      source: 'SEOAuditor AEO Engine',
+      source: 'SEONEXA AEO Engine',
       isHeuristic: true,
       affectedUrl: params.llmsTxt.url,
       evidence: {
@@ -302,7 +302,7 @@ export function analyzeAeoReadiness(params: {
       methodologyNote:
         'AEO Readiness Score combines measured AI crawler access and JSON-LD presence with clearly labeled content extractability heuristics.',
       disclaimer:
-        'Internal SEO Auditor AEO Readiness rubric (0-100). Not an official score from Google, OpenAI, Anthropic, or Perplexity, and does not guarantee AI citations.',
+        'Internal SEONEXA AEO Readiness rubric (0-100). Not an official score from Google, OpenAI, Anthropic, or Perplexity, and does not guarantee AI citations.',
     },
     llmsTxt: params.llmsTxt,
     crawlerAccessSummary: {

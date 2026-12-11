@@ -112,7 +112,7 @@ export default function LandingPage() {
         >
           <div className="inline-flex items-center gap-2 rounded-full border border-[#00F0FF]/30 bg-[#00F0FF]/10 px-3.5 py-1 text-xs font-medium text-[#00F0FF]">
             <Sparkles className="h-3.5 w-3.5" />
-            SEO AUDITOR V4 · Evidence-Verified Website Intelligence
+            SEONEXA V4 · Evidence-Verified Website Intelligence
           </div>
 
           <h1 className="mt-6 font-display text-4xl font-bold tracking-tight text-white sm:text-6xl">

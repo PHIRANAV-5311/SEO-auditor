@@ -93,7 +93,7 @@ export async function executeAuditPipeline(
   const { db, storage } = deps;
   const ssrfOptions = deps.ssrfOptions ?? {};
   const userAgent =
-    process.env.CRAWLER_USER_AGENT ?? 'SEOAuditorBot/1.0 (+https://seoauditor.example.com/crawler)';
+    process.env.CRAWLER_USER_AGENT ?? 'SEONEXABot/1.0 (+https://seonexa.example.com/crawler)';
 
   const [auditRow] = await db.select().from(audits).where(eq(audits.id, auditId));
   if (!auditRow) {
