@@ -7,6 +7,14 @@
   --accent-blue: #00f0ff;
   --accent-magenta: #ff00e5;
   --accent-lime: #39ff14;
+  --gauge-track: rgba(255, 255, 255, 0.08);
+}
+
+html.light {
+  --bg-primary: #f4f7fb;
+  --bg-surface: rgba(255, 255, 255, 0.92);
+  --border-subtle: rgba(15, 23, 42, 0.12);
+  --gauge-track: rgba(15, 23, 42, 0.1);
 }
 
 html,
@@ -14,6 +22,13 @@ body {
   background-color: #0a0a0a;
   color: #f8fafc;
   font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+html.light,
+html.light body {
+  background-color: #f4f7fb;
+  color: #0f172a;
 }
 
 .font-display {
@@ -27,9 +42,105 @@ body {
   box-shadow: 0 12px 40px -16px rgba(0, 0, 0, 0.7);
 }
 
+html.light .glass-card {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.96));
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 12px 32px -16px rgba(15, 23, 42, 0.16);
+}
+
 .grid-backdrop {
   background-image:
     linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
   background-size: 48px 48px;
+}
+
+html.light .grid-backdrop {
+  background-color: #f4f7fb;
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.045) 1px, transparent 1px);
+}
+
+/* Light theme surface and contrast adaptation */
+html.light header {
+  background-color: rgba(255, 255, 255, 0.88) !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+html.light .text-white {
+  color: #0f172a !important;
+}
+
+html.light .text-slate-100,
+html.light .text-slate-200 {
+  color: #1e293b !important;
+}
+
+html.light .text-slate-300 {
+  color: #334155 !important;
+}
+
+html.light .text-slate-400,
+html.light .text-slate-500 {
+  color: #64748b !important;
+}
+
+html.light .border-white\/10,
+html.light .border-white\/15 {
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+html.light .divide-white\/10 > :not(:last-child) {
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+html.light .bg-\[\#0A0A0A\],
+html.light .bg-\[\#0A0A0A\]\/80,
+html.light .bg-\[\#0A0A0A\]\/85,
+html.light .bg-\[\#111318\],
+html.light .bg-black\/30 {
+  background-color: #ffffff !important;
+}
+
+html.light .bg-white\/5,
+html.light .bg-white\/10,
+html.light .bg-white\/\[0\.02\],
+html.light .bg-white\/\[0\.03\] {
+  background-color: rgba(15, 23, 42, 0.04) !important;
+}
+
+html.light .hover\:bg-white\/5:hover,
+html.light .hover\:bg-white\/10:hover,
+html.light .hover\:bg-white\/\[0\.03\]:hover,
+html.light .hover\:bg-white\/\[0\.04\]:hover {
+  background-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+html.light .text-\[\#00F0FF\] {
+  color: #0284c7 !important;
+}
+
+html.light .text-\[\#39FF14\] {
+  color: #15803d !important;
+}
+
+html.light .text-\[\#FF00E5\] {
+  color: #be185d !important;
+}
+
+html.light .text-amber-300,
+html.light .text-amber-200 {
+  color: #b45309 !important;
+}
+
+html.light .bg-\[\#00F0FF\] {
+  background-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+
+html.light .bg-\[\#00F0FF\] .text-\[\#0A0A0A\],
+html.light button.bg-\[\#00F0FF\],
+html.light a.bg-\[\#00F0FF\] {
+  color: #ffffff !important;
 }

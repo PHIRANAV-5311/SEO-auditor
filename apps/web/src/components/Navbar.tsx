@@ -3,8 +3,9 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Activity, LayoutDashboard, Plug, Settings, ShieldCheck, LogOut, LogIn } from 'lucide-react';
+import { Activity, LayoutDashboard, Plug, Settings, ShieldCheck, LogOut, LogIn, Sun, Moon } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useTheme } from '@/components/Providers';
 
 interface MeResponse {
   userId: string | null;
@@ -16,6 +17,7 @@ interface MeResponse {
 export function Navbar() {
   const pathname = usePathname();
   const [me, setMe] = useState<MeResponse | null>(null);
+  const { theme, toggleTheme } = useTheme();
 
   useEffect(() => {
     apiFetch<MeResponse>('/api/auth/me')
@@ -70,6 +72,20 @@ export function Navbar() {
         </nav>
 
         <div className="flex shrink-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10 transition"
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4 text-amber-300" />
+            ) : (
+              <Moon className="h-4 w-4 text-slate-700" />
+            )}
+          </button>
+
           {me && !me.isGuest ? (
             <div className="flex items-center gap-2.5">
               <span className="hidden sm:inline whitespace-nowrap text-xs text-slate-300 border border-white/10 rounded-full px-3 py-1 bg-white/5">

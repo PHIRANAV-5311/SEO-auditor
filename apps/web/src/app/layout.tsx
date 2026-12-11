@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
       <body className="min-h-screen bg-[#0A0A0A] text-slate-100 antialiased selection:bg-[#00F0FF]/20 selection:text-[#00F0FF]">
         <Providers>
           <div className="grid-backdrop min-h-screen flex flex-col">
