@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+:root {
+  --bg-primary: #0a0a0a;
+  --bg-surface: rgba(20, 20, 24, 0.72);
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --accent-blue: #00f0ff;
+  --accent-magenta: #ff00e5;
+  --accent-lime: #39ff14;
+}
+
+html,
+body {
+  background-color: #0a0a0a;
+  color: #f8fafc;
+  font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+.font-display {
+  font-family: 'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif;
+}
+
+.glass-card {
+  background: linear-gradient(145deg, rgba(22, 24, 30, 0.82), rgba(12, 13, 17, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 12px 40px -16px rgba(0, 0, 0, 0.7);
+}
+
+.grid-backdrop {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+}

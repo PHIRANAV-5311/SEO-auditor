@@ -1,0 +1,301 @@
+import { randomUUID } from 'node:crypto';
+import { SCORING_RULES, type NormalizedFinding } from '@seo-auditor/shared';
+import { getEffectiveExtracted, type CrawledPageRecord } from './types.js';
+import { isNoindexDirective } from './technical.js';
+
+const GENERIC_ANCHORS = new Set([
+  'click here',
+  'here',
+  'read more',
+  'learn more',
+  'more',
+  'details',
+  'link',
+  'this',
+  'view more',
+]);
+
+function countSyllables(word: string): number {
+  const clean = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (!clean) return 0;
+  if (clean.length <= 3) return 1;
+  const vowelGroups = clean.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').match(/[aeiouy]{1,2}/g);
+  return Math.max(1, vowelGroups ? vowelGroups.length : 1);
+}
+
+export function computeFleschReadingEase(text: string): number | null {
+  const sentences = text.split(/[.!?]+/).filter((s) => s.trim().length > 0);
+  const words = text.split(/\s+/).filter((w) => /[a-zA-Z0-9]/.test(w));
+  if (words.length < 30 || sentences.length === 0) return null;
+
+  let totalSyllables = 0;
+  for (const w of words) totalSyllables += countSyllables(w);
+
+  const score =
+    206.835 - 1.015 * (words.length / sentences.length) - 84.6 * (totalSyllables / words.length);
+  return Math.max(0, Math.min(100, Math.round(score * 10) / 10));
+}
+
+function buildShingles(text: string, k = 3): Set<string> {
+  const tokens = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  const shingles = new Set<string>();
+  if (tokens.length < k) return shingles;
+  for (let i = 0; i <= tokens.length - k; i++) {
+    shingles.add(tokens.slice(i, i + k).join(' '));
+  }
+  return shingles;
+}
+
+function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersection = 0;
+  const [smaller, larger] = a.size <= b.size ? [a, b] : [b, a];
+  for (const item of smaller) {
+    if (larger.has(item)) intersection++;
+  }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+
+function makeOnPageFinding(
+  ruleKey: keyof typeof SCORING_RULES,
+  affectedUrl: string,
+  evidence: NormalizedFinding['evidence'],
+  overrides?: Partial<NormalizedFinding>,
+): NormalizedFinding {
+  const rule = SCORING_RULES[ruleKey]!;
+  return {
+    id: randomUUID(),
+    ruleId: rule.ruleId,
+    ruleVersion: rule.ruleVersion,
+    issueFamily: rule.issueFamily,
+    category: rule.category,
+    title: rule.title,
+    description: rule.description,
+    severity: rule.severity,
+    confidence: 'HIGH',
+    confidenceExplanation: 'Directly verified in parsed HTML/rendered DOM elements.',
+    detectionMethod: 'DOM element and content extraction',
+    source: 'SEOAuditor On-Page Analyzer',
+    isHeuristic: rule.isHeuristic,
+    affectedUrl,
+    evidence,
+    remediationGuidance: rule.remediationGuidance,
+    timestamp: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+export interface OnPageSummary {
+  pagesAnalyzed: number;
+  missingTitles: number;
+  duplicateTitleGroups: number;
+  missingDescriptions: number;
+  missingH1Count: number;
+  imagesMissingAltCount: number;
+  nearDuplicatePairs: Array<{ urlA: string; urlB: string; similarity: number }>;
+  averageReadabilityScore: number | null;
+}
+
+export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
+  findings: NormalizedFinding[];
+  summary: OnPageSummary;
+} {
+  const findings: NormalizedFinding[] = [];
+  const titleMap = new Map<string, string[]>();
+  const shinglesByPage: Array<{ url: string; shingles: Set<string> }> = [];
+  const readabilityScores: number[] = [];
+
+  let pagesAnalyzed = 0;
+  let missingTitles = 0;
+  let missingDescriptions = 0;
+  let missingH1Count = 0;
+  let imagesMissingAltCount = 0;
+
+  for (const page of pages) {
+    if (page.statusCode !== 200 || page.robotsBlocked) continue;
+    const ext = getEffectiveExtracted(page);
+    if (!ext) continue;
+    const xRobots = page.headers['x-robots-tag'] ?? null;
+    if (isNoindexDirective(ext.metaRobots, xRobots)) continue;
+
+    pagesAnalyzed++;
+
+    // 1. Title check
+    if (!ext.title || ext.title.trim().length === 0) {
+      missingTitles++;
+      findings.push(
+        makeOnPageFinding('ONPAGE_MISSING_TITLE', page.url, {
+          url: page.url,
+          detectedValue: '<title> missing or empty',
+          expectedCondition: 'Every indexable HTML page should have a unique descriptive <title>',
+          htmlElement: '<head>',
+        }),
+      );
+    } else {
+      const normTitle = ext.title.replace(/\s+/g, ' ').trim().toLowerCase();
+      const group = titleMap.get(normTitle) ?? [];
+      group.push(page.url);
+      titleMap.set(normTitle, group);
+    }
+
+    // 2. Meta description check
+    if (!ext.metaDescription || ext.metaDescription.trim().length === 0) {
+      missingDescriptions++;
+      findings.push(
+        makeOnPageFinding('ONPAGE_MISSING_META_DESCRIPTION', page.url, {
+          url: page.url,
+          detectedValue: 'Missing or empty <meta name="description">',
+          expectedCondition: 'Provide an informative meta description for search snippets',
+          htmlElement: '<head>',
+        }),
+      );
+    }
+
+    // 3. Heading structure check (H1 presence, multiple H1s, empty headings, skipped levels)
+    const emptyHeadings = ext.headings.filter((h) => h.text.length === 0);
+    let hasSkippedLevel = false;
+    for (let i = 1; i < ext.headings.length; i++) {
+      const prev = ext.headings[i - 1]!;
+      const curr = ext.headings[i]!;
+      if (curr.level - prev.level > 1) {
+        hasSkippedLevel = true;
+        break;
+      }
+    }
+
+    if (ext.h1Texts.length === 0) {
+      missingH1Count++;
+      findings.push(
+        makeOnPageFinding('ONPAGE_HEADING_STRUCTURE', page.url, {
+          url: page.url,
+          detectedValue: `0 H1 headings detected (total headings=${ext.headings.length})`,
+          expectedCondition: 'Include a clear H1 heading summarizing primary page topic',
+        }),
+      );
+    } else if (ext.h1Texts.length > 1 || emptyHeadings.length > 0 || hasSkippedLevel) {
+      findings.push(
+        makeOnPageFinding('ONPAGE_HEADING_STRUCTURE', page.url, {
+          url: page.url,
+          detectedValue: `H1 count=${ext.h1Texts.length}, emptyHeadings=${emptyHeadings.length}, skippedLevels=${hasSkippedLevel}`,
+          expectedCondition: 'Logical heading hierarchy (single primary H1, non-empty nested H2-H6)',
+        }),
+      );
+    }
+
+    // 4. Images missing alt (do NOT penalize decorative alt=""!)
+    for (const img of ext.images) {
+      if (!img.hasAltAttr && !img.isDecorative) {
+        imagesMissingAltCount++;
+        findings.push(
+          makeOnPageFinding('ONPAGE_IMAGES_MISSING_ALT', page.url, {
+            url: page.url,
+            detectedValue: `<img src="${img.src.slice(0, 120)}"> missing alt attribute`,
+            expectedCondition: 'Provide descriptive alt text or alt="" for purely decorative images',
+            htmlElement: `<img src="${img.src.slice(0, 120)}">`,
+          }),
+        );
+      }
+    }
+
+    // 5. Generic internal link anchor text
+    for (const link of ext.links) {
+      if (!link.isInternal) continue;
+      const cleanAnchor = link.anchorText.toLowerCase();
+      if (GENERIC_ANCHORS.has(cleanAnchor)) {
+        findings.push(
+          makeOnPageFinding('ONPAGE_GENERIC_ANCHORS', page.url, {
+            url: page.url,
+            detectedValue: `Generic anchor "${link.anchorText}" -> ${link.resolvedUrl ?? link.rawHref}`,
+            expectedCondition: 'Use descriptive anchor text explaining the linked page',
+            htmlElement: `<a href="${link.rawHref}">${link.anchorText}</a>`,
+          }),
+        );
+      }
+    }
+
+    // 6. Readability + near-duplicate shingles
+    const readability = computeFleschReadingEase(ext.mainContentText);
+    if (readability !== null) readabilityScores.push(readability);
+
+    if (ext.wordCount >= 80) {
+      shinglesByPage.push({
+        url: page.url,
+        shingles: buildShingles(ext.mainContentText, 3),
+      });
+    }
+  }
+
+  // Duplicate titles
+  let duplicateTitleGroups = 0;
+  for (const [normTitle, urls] of titleMap.entries()) {
+    if (urls.length >= 2) {
+      duplicateTitleGroups++;
+      for (const u of urls) {
+        findings.push(
+          makeOnPageFinding('ONPAGE_DUPLICATE_TITLE', u, {
+            url: u,
+            detectedValue: `Title "${normTitle}" shared across ${urls.length} pages (${urls.slice(0, 3).join(', ')})`,
+            expectedCondition: 'Each indexable page should have a distinct <title>',
+            htmlElement: `<title>${normTitle}</title>`,
+          }),
+        );
+      }
+    }
+  }
+
+  // Pairwise near-duplicate detection (bounded to first 150 pages to stay O(n^2) safe)
+  const nearDuplicatePairs: Array<{ urlA: string; urlB: string; similarity: number }> = [];
+  const cap = Math.min(shinglesByPage.length, 150);
+  for (let i = 0; i < cap; i++) {
+    for (let j = i + 1; j < cap; j++) {
+      const sim = jaccardSimilarity(shinglesByPage[i]!.shingles, shinglesByPage[j]!.shingles);
+      if (sim >= 0.85) {
+        const rounded = Math.round(sim * 1000) / 1000;
+        nearDuplicatePairs.push({
+          urlA: shinglesByPage[i]!.url,
+          urlB: shinglesByPage[j]!.url,
+          similarity: rounded,
+        });
+        findings.push(
+          makeOnPageFinding(
+            'ONPAGE_NEAR_DUPLICATE_CONTENT',
+            shinglesByPage[i]!.url,
+            {
+              url: shinglesByPage[i]!.url,
+              detectedValue: `${Math.round(rounded * 100)}% 3-gram content similarity with ${shinglesByPage[j]!.url}`,
+              expectedCondition: 'Main page content should be substantially distinct across canonical URLs',
+            },
+            {
+              confidence: 'MEDIUM',
+              confidenceExplanation: 'Computed via 3-gram Jaccard similarity on extracted main content.',
+            },
+          ),
+        );
+      }
+    }
+  }
+
+  const averageReadabilityScore =
+    readabilityScores.length > 0
+      ? Math.round((readabilityScores.reduce((a, b) => a + b, 0) / readabilityScores.length) * 10) / 10
+      : null;
+
+  return {
+    findings,
+    summary: {
+      pagesAnalyzed,
+      missingTitles,
+      duplicateTitleGroups,
+      missingDescriptions,
+      missingH1Count,
+      imagesMissingAltCount,
+      nearDuplicatePairs,
+      averageReadabilityScore,
+    },
+  };
+}

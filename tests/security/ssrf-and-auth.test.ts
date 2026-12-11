@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import { createDatabaseConnection, runMigrations } from '@seo-auditor/database';
+import { ObjectStorageService } from '@seo-auditor/report-engine';
+import { SsrfBlockedError, validateAndResolveUrl, validateIpAddress } from '@seo-auditor/crawler';
+import {
+  buildApiApp,
+  InMemoryProgressBus,
+} from '@seo-auditor/api';
+
+describe('Security: SSRF Protection', () => {
+  it('blocks private IPv4, loopback, CGNAT, link-local, metadata, and multicast ranges', () => {
+    const blockedIps = [
+      '127.0.0.1',
+      '10.0.0.1',
+      '172.16.5.10',
+      '192.168.1.1',
+      '169.254.169.254',
+      '100.64.0.1',
+      '0.0.0.0',
+      '224.0.0.1',
+      '240.0.0.1',
+    ];
+    for (const ip of blockedIps) {
+      expect(validateIpAddress(ip, false).blocked).toBe(true);
+    }
+    expect(validateIpAddress('8.8.8.8', false).blocked).toBe(false);
+  });
+
+  it('blocks IPv6 loopback, ULA, link-local, EC2 metadata, IPv4-mapped, and NAT64 bypasses', () => {
+    const blockedV6 = [
+      '::1',
+      '::',
+      'fc00::1',
+      'fd00:ec2::254',
+      'fe80::1',
+      '::ffff:127.0.0.1',
+      '::ffff:169.254.169.254',
+      '::ffff:10.0.0.1',
+      '64:ff9b::169.254.169.254',
+    ];
+    for (const ip of blockedV6) {
+      expect(validateIpAddress(ip, false).blocked).toBe(true);
+    }
+  });
+
+  it('rejects metadata hostnames, file:// schemes, credentials in URL, and non-80/443 ports', async () => {
+    const badUrls = [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://metadata.google.internal/computeMetadata/v1/',
+      'http://localhost:4000/api/health',
+      'http://internal.localhost/secret',
+      'file:///etc/passwd',
+      'ftp://example.com/file',
+      'https://user:pass@example.com/',
+      'https://example.com:8443/admin',
+    ];
+    for (const url of badUrls) {
+      await expect(validateAndResolveUrl(url)).rejects.toThrow(SsrfBlockedError);
+    }
+  });
+});
+
+describe('Security: Multi-User SaaS Data Isolation & Authorization', () => {
+  it('strictly prevents Customer B or Guest B from reading Customer A audits, findings, or reports', async () => {
+    const conn = await createDatabaseConnection();
+    await runMigrations(conn);
+    const storage = new ObjectStorageService({ localBaseDir: './storage/test-sec-artifacts' });
+    const progressBus = new InMemoryProgressBus();
+    const dispatcher = {
+      enqueueAudit: async (auditId: string) => ({ bullJobId: `noop-${auditId}` }),
+    };
+
+    const app = await buildApiApp({
+      db: conn.db,
+      dbDriver: conn.driver,
+      storage,
+      dispatcher,
+      progressBus,
+      ssrfOptions: { allowLoopbackForTesting: true, allowedPorts: undefined },
+    });
+
+    // Register User A
+    const regA = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'alice@example.com', password: 'Password123!', name: 'Alice' },
+    });
+    expect(regA.statusCode).toBe(201);
+    const tokenA = (regA.json() as { token: string }).token;
+
+    // Register User B
+    const regB = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'bob@example.com', password: 'Password123!', name: 'Bob' },
+    });
+    expect(regB.statusCode).toBe(201);
+    const tokenB = (regB.json() as { token: string }).token;
+
+    // User A creates an audit
+    const createA = await app.inject({
+      method: 'POST',
+      url: '/api/audits',
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { url: 'http://127.0.0.1:65432/' },
+    });
+    expect(createA.statusCode).toBe(201);
+    const auditIdA = (createA.json() as { audit: { id: string } }).audit.id;
+
+    // Unauthenticated request is rejected (401)
+    const unauth = await app.inject({ method: 'GET', url: `/api/audits/${auditIdA}/results` });
+    expect(unauth.statusCode).toBe(401);
+
+    // User B tries to access User A's audit, findings, fixes, and PDF -> 403 Forbidden
+    for (const path of [
+      `/api/audits/${auditIdA}`,
+      `/api/audits/${auditIdA}/results`,
+      `/api/audits/${auditIdA}/findings`,
+      `/api/audits/${auditIdA}/recommendations`,
+      `/api/audits/${auditIdA}/report`,
+    ]) {
+      const resB = await app.inject({
+        method: 'GET',
+        url: path,
+        headers: { authorization: `Bearer ${tokenB}` },
+      });
+      expect(resB.statusCode).toBe(403);
+    }
+
+    const fixB = await app.inject({
+      method: 'POST',
+      url: `/api/audits/${auditIdA}/fixes`,
+      headers: { authorization: `Bearer ${tokenB}` },
+      payload: { issueFamily: 'broken_internal_links', status: 'marked_completed_unverified' },
+    });
+    expect(fixB.statusCode).toBe(403);
+
+    // SSRF attempt via POST /api/audits with metadata URL is blocked even when authenticated
+    const ssrfApp = await buildApiApp({
+      db: conn.db,
+      dbDriver: conn.driver,
+      storage,
+      dispatcher,
+      progressBus,
+      ssrfOptions: { allowLoopbackForTesting: false },
+    });
+    const ssrfReq = await ssrfApp.inject({
+      method: 'POST',
+      url: '/api/audits',
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { url: 'http://169.254.169.254/latest/meta-data/' },
+    });
+    expect(ssrfReq.statusCode).toBe(400);
+    expect((ssrfReq.json() as { error: string }).error).toContain('SSRF protection blocked');
+
+    await ssrfApp.close();
+    await app.close();
+    await conn.close();
+  });
+});

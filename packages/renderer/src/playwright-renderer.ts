@@ -1,0 +1,212 @@
+import { existsSync } from 'node:fs';
+import { chromium, type Browser } from 'playwright';
+import type { DeviceProfile } from '@seo-auditor/shared';
+import {
+  extractHtmlData,
+  validateAndResolveUrl,
+  type ExtractedHtmlData,
+  type SsrfValidationOptions,
+} from '@seo-auditor/crawler';
+
+export interface RenderResult {
+  url: string;
+  finalUrl: string;
+  success: boolean;
+  errorMessage?: string;
+  renderedHtml: string;
+  extracted: ExtractedHtmlData | null;
+  consoleErrors: string[];
+  failedResources: Array<{ url: string; reason: string }>;
+  blockedSubrequests: Array<{ url: string; reason: string }>;
+  renderTimeMs: number;
+  screenshotBuffer: Buffer | null;
+  deviceProfile: DeviceProfile;
+}
+
+export interface RenderOptions {
+  deviceProfile?: DeviceProfile;
+  timeoutMs?: number;
+  captureScreenshot?: boolean;
+  ssrfOptions?: SsrfValidationOptions;
+  userAgentSuffix?: string;
+}
+
+function findSystemChromiumExecutable(): string | undefined {
+  const candidates = [
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+  ];
+  for (const p of candidates) {
+    if (p && existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+export class PlaywrightRenderer {
+  private browser: Browser | null = null;
+
+  async launch(): Promise<void> {
+    if (this.browser) return;
+    const executablePath = findSystemChromiumExecutable();
+    this.browser = await chromium.launch({
+      headless: true,
+      executablePath,
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--disable-background-networking',
+        '--disable-extensions',
+      ],
+    });
+  }
+
+  async close(): Promise<void> {
+    if (this.browser) {
+      await this.browser.close();
+      this.browser = null;
+    }
+  }
+
+  async renderPage(targetUrl: string, options: RenderOptions = {}): Promise<RenderResult> {
+    const deviceProfile = options.deviceProfile ?? 'mobile';
+    const timeoutMs = options.timeoutMs ?? 25000;
+    const ssrfOptions = options.ssrfOptions ?? {};
+    const started = Date.now();
+    const consoleErrors: string[] = [];
+    const failedResources: Array<{ url: string; reason: string }> = [];
+    const blockedSubrequests: Array<{ url: string; reason: string }> = [];
+
+    try {
+      await validateAndResolveUrl(targetUrl, ssrfOptions);
+    } catch (err) {
+      return {
+        url: targetUrl,
+        finalUrl: targetUrl,
+        success: false,
+        errorMessage: (err as Error).message,
+        renderedHtml: '',
+        extracted: null,
+        consoleErrors,
+        failedResources,
+        blockedSubrequests,
+        renderTimeMs: Date.now() - started,
+        screenshotBuffer: null,
+        deviceProfile,
+      };
+    }
+
+    await this.launch();
+    if (!this.browser) {
+      throw new Error('Failed to initialize Chromium browser.');
+    }
+
+    const baseUa =
+      deviceProfile === 'mobile'
+        ? 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36'
+        : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    const userAgent = options.userAgentSuffix ? `${baseUa} ${options.userAgentSuffix}` : `${baseUa} SEOAuditorBot/1.0`;
+
+    const context = await this.browser.newContext({
+      viewport: deviceProfile === 'mobile' ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: deviceProfile === 'mobile',
+      hasTouch: deviceProfile === 'mobile',
+      userAgent,
+      ignoreHTTPSErrors: false,
+      javaScriptEnabled: true,
+      serviceWorkers: 'block',
+    });
+
+    try {
+      // Enforce SSRF validation on every browser subrequest (scripts, images, CSS, iframes, XHR, WebSocket)
+      await context.route('**/*', async (route) => {
+        const reqUrl = route.request().url();
+        if (reqUrl.startsWith('data:') || reqUrl.startsWith('blob:') || reqUrl === 'about:blank') {
+          await route.continue();
+          return;
+        }
+        try {
+          await validateAndResolveUrl(reqUrl, ssrfOptions);
+          await route.continue();
+        } catch (err) {
+          const reason = (err as Error).message;
+          blockedSubrequests.push({ url: reqUrl, reason });
+          await route.abort('accessdenied');
+        }
+      });
+
+      const page = await context.newPage();
+      page.setDefaultTimeout(timeoutMs);
+
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') {
+          consoleErrors.push(msg.text().slice(0, 500));
+        }
+      });
+      page.on('pageerror', (err) => {
+        consoleErrors.push(`PageError: ${err.message.slice(0, 500)}`);
+      });
+      page.on('requestfailed', (req) => {
+        failedResources.push({
+          url: req.url(),
+          reason: req.failure()?.errorText ?? 'requestfailed',
+        });
+      });
+
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+
+      // Bounded hydration settle: wait at most 3s for networkidle or settle, never hang indefinitely
+      await Promise.race([
+        page.waitForLoadState('networkidle', { timeout: Math.min(4000, timeoutMs) }).catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
+
+      const finalUrl = page.url();
+      await validateAndResolveUrl(finalUrl, ssrfOptions);
+
+      const renderedHtml = await page.content();
+      const extracted = extractHtmlData(renderedHtml, finalUrl);
+
+      let screenshotBuffer: Buffer | null = null;
+      if (options.captureScreenshot) {
+        screenshotBuffer = await page.screenshot({ fullPage: false, type: 'png' }).catch(() => null);
+      }
+
+      return {
+        url: targetUrl,
+        finalUrl,
+        success: true,
+        renderedHtml,
+        extracted,
+        consoleErrors,
+        failedResources,
+        blockedSubrequests,
+        renderTimeMs: Date.now() - started,
+        screenshotBuffer,
+        deviceProfile,
+      };
+    } catch (err) {
+      return {
+        url: targetUrl,
+        finalUrl: targetUrl,
+        success: false,
+        errorMessage: (err as Error).message,
+        renderedHtml: '',
+        extracted: null,
+        consoleErrors,
+        failedResources,
+        blockedSubrequests,
+        renderTimeMs: Date.now() - started,
+        screenshotBuffer: null,
+        deviceProfile,
+      };
+    } finally {
+      await context.close();
+    }
+  }
+}

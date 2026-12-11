@@ -1,0 +1,280 @@
+import * as cheerio from 'cheerio';
+import { normalizeUrlPreserveParams } from '@seo-auditor/shared';
+
+export interface ExtractedHeading {
+  level: number;
+  text: string;
+}
+
+export interface ExtractedLink {
+  rawHref: string;
+  resolvedUrl: string | null;
+  anchorText: string;
+  rel: string;
+  isInternal: boolean;
+  nofollow: boolean;
+}
+
+export interface ExtractedImage {
+  src: string;
+  hasAltAttr: boolean;
+  alt: string | null;
+  isDecorative: boolean;
+  width: string | null;
+  height: string | null;
+  loading: string | null;
+  hasSrcset: boolean;
+  hasSizes: boolean;
+}
+
+export interface ExtractedStructuredDataBlock {
+  format: 'json-ld' | 'microdata' | 'rdfa';
+  raw: string;
+  validJson: boolean;
+  parseError?: string;
+  types: string[];
+  parsed?: unknown;
+}
+
+export interface ExtractedHtmlData {
+  title: string | null;
+  metaDescription: string | null;
+  canonicalUrl: string | null;
+  metaRobots: string | null;
+  lang: string | null;
+  openGraph: Record<string, string>;
+  twitterCard: Record<string, string>;
+  hreflangLinks: Array<{ hreflang: string; href: string }>;
+  pagination: { next: string | null; prev: string | null };
+  headings: ExtractedHeading[];
+  h1Texts: string[];
+  links: ExtractedLink[];
+  images: ExtractedImage[];
+  structuredData: ExtractedStructuredDataBlock[];
+  mainContentText: string;
+  wordCount: number;
+  authorText: string | null;
+  publishedDate: string | null;
+  modifiedDate: string | null;
+}
+
+function collectJsonLdTypes(node: unknown, types: Set<string>): void {
+  if (!node) return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectJsonLdTypes(item, types);
+    return;
+  }
+  if (typeof node === 'object') {
+    const obj = node as Record<string, unknown>;
+    const t = obj['@type'];
+    if (typeof t === 'string') types.add(t);
+    else if (Array.isArray(t)) {
+      for (const entry of t) {
+        if (typeof entry === 'string') types.add(entry);
+      }
+    }
+    if (obj['@graph']) collectJsonLdTypes(obj['@graph'], types);
+  }
+}
+
+export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlData {
+  const $ = cheerio.load(html);
+  const pageOrigin = new URL(pageUrl).origin;
+
+  const titleEl = $('head > title').first().text().trim() || $('title').first().text().trim();
+  const title = titleEl.length > 0 ? titleEl : null;
+
+  const descAttr =
+    $('meta[name="description" i]').attr('content') ??
+    $('meta[property="description" i]').attr('content');
+  const metaDescription = descAttr !== undefined ? descAttr.trim() : null;
+
+  const canonicalRaw = $('link[rel="canonical" i]').attr('href')?.trim() ?? null;
+  let canonicalUrl: string | null = null;
+  if (canonicalRaw) {
+    try {
+      canonicalUrl = normalizeUrlPreserveParams(canonicalRaw, pageUrl).normalizedUrl;
+    } catch {
+      canonicalUrl = canonicalRaw;
+    }
+  }
+
+  const metaRobots = $('meta[name="robots" i]').attr('content')?.trim() ?? null;
+  const lang = $('html').attr('lang')?.trim() ?? null;
+
+  const openGraph: Record<string, string> = {};
+  $('meta[property^="og:" i]').each((_, el) => {
+    const prop = $(el).attr('property')?.trim().toLowerCase();
+    const content = $(el).attr('content')?.trim();
+    if (prop && content !== undefined) openGraph[prop] = content;
+  });
+
+  const twitterCard: Record<string, string> = {};
+  $('meta[name^="twitter:" i]').each((_, el) => {
+    const name = $(el).attr('name')?.trim().toLowerCase();
+    const content = $(el).attr('content')?.trim();
+    if (name && content !== undefined) twitterCard[name] = content;
+  });
+
+  const hreflangLinks: Array<{ hreflang: string; href: string }> = [];
+  $('link[rel="alternate" i][hreflang]').each((_, el) => {
+    const hreflang = $(el).attr('hreflang')?.trim();
+    const href = $(el).attr('href')?.trim();
+    if (hreflang && href) hreflangLinks.push({ hreflang, href });
+  });
+
+  const pagination = {
+    next: $('link[rel="next" i]').attr('href')?.trim() ?? null,
+    prev: $('link[rel="prev" i]').attr('href')?.trim() ?? null,
+  };
+
+  const headings: ExtractedHeading[] = [];
+  const h1Texts: string[] = [];
+  $('h1, h2, h3, h4, h5, h6').each((_, el) => {
+    const tag = el.tagName.toLowerCase();
+    const level = Number(tag.slice(1));
+    const text = $(el).text().replace(/\s+/g, ' ').trim();
+    headings.push({ level, text });
+    if (level === 1 && text) h1Texts.push(text);
+  });
+
+  const links: ExtractedLink[] = [];
+  $('a[href]').each((_, el) => {
+    const rawHref = $(el).attr('href')?.trim() ?? '';
+    if (!rawHref || rawHref.startsWith('#') || /^(mailto:|tel:|javascript:)/i.test(rawHref)) {
+      return;
+    }
+    const rel = ($(el).attr('rel') ?? '').toLowerCase();
+    const anchorText = $(el).text().replace(/\s+/g, ' ').trim();
+    let resolvedUrl: string | null = null;
+    let isInternal = false;
+    try {
+      const norm = normalizeUrlPreserveParams(rawHref, pageUrl);
+      resolvedUrl = norm.normalizedUrl;
+      isInternal = norm.origin === pageOrigin;
+    } catch {
+      resolvedUrl = null;
+    }
+    links.push({
+      rawHref,
+      resolvedUrl,
+      anchorText,
+      rel,
+      isInternal,
+      nofollow: rel.split(/\s+/).includes('nofollow'),
+    });
+  });
+
+  const images: ExtractedImage[] = [];
+  $('img').each((_, el) => {
+    const src = $(el).attr('src')?.trim() ?? $(el).attr('data-src')?.trim() ?? '';
+    const altRaw = $(el).attr('alt');
+    const hasAltAttr = altRaw !== undefined;
+    const alt = hasAltAttr ? altRaw.trim() : null;
+    const role = $(el).attr('role')?.toLowerCase();
+    const ariaHidden = $(el).attr('aria-hidden') === 'true';
+    const isDecorative = (hasAltAttr && alt === '') || role === 'presentation' || role === 'none' || ariaHidden;
+    images.push({
+      src,
+      hasAltAttr,
+      alt,
+      isDecorative,
+      width: $(el).attr('width')?.trim() ?? null,
+      height: $(el).attr('height')?.trim() ?? null,
+      loading: $(el).attr('loading')?.trim() ?? null,
+      hasSrcset: Boolean($(el).attr('srcset')),
+      hasSizes: Boolean($(el).attr('sizes')),
+    });
+  });
+
+  const structuredData: ExtractedStructuredDataBlock[] = [];
+  $('script[type="application/ld+json" i]').each((_, el) => {
+    const raw = $(el).html()?.trim() ?? '';
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      const types = new Set<string>();
+      collectJsonLdTypes(parsed, types);
+      structuredData.push({
+        format: 'json-ld',
+        raw,
+        validJson: true,
+        types: Array.from(types),
+        parsed,
+      });
+    } catch (err) {
+      structuredData.push({
+        format: 'json-ld',
+        raw,
+        validJson: false,
+        parseError: (err as Error).message,
+        types: [],
+      });
+    }
+  });
+
+  $('[itemscope]').each((_, el) => {
+    const itemType = $(el).attr('itemtype')?.trim() ?? '';
+    structuredData.push({
+      format: 'microdata',
+      raw: $.html(el).slice(0, 500),
+      validJson: true,
+      types: itemType ? [itemType.split('/').pop() ?? itemType] : ['MicrodataItem'],
+    });
+  });
+
+  $('[typeof]').each((_, el) => {
+    const typeOf = $(el).attr('typeof')?.trim() ?? '';
+    if (typeOf) {
+      structuredData.push({
+        format: 'rdfa',
+        raw: $.html(el).slice(0, 500),
+        validJson: true,
+        types: typeOf.split(/\s+/),
+      });
+    }
+  });
+
+  const authorText =
+    $('meta[name="author" i]').attr('content')?.trim() ??
+    $('[rel="author" i]').first().text().trim() ??
+    null;
+
+  const publishedDate =
+    $('meta[property="article:published_time" i]').attr('content')?.trim() ??
+    $('time[datetime]').first().attr('datetime')?.trim() ??
+    null;
+
+  const modifiedDate =
+    $('meta[property="article:modified_time" i]').attr('content')?.trim() ?? null;
+
+  // Main content extraction on a cloned DOM stripping boilerplate containers
+  const $clone = cheerio.load(html);
+  $clone('script, style, noscript, svg, template, nav, header, footer, aside').remove();
+  const mainRoot = $clone('main, article, [role="main"]').first();
+  const textSource = mainRoot.length > 0 ? mainRoot : $clone('body');
+  const mainContentText = textSource.text().replace(/\s+/g, ' ').trim();
+  const wordCount = mainContentText ? mainContentText.split(/\s+/).filter(Boolean).length : 0;
+
+  return {
+    title,
+    metaDescription,
+    canonicalUrl,
+    metaRobots,
+    lang,
+    openGraph,
+    twitterCard,
+    hreflangLinks,
+    pagination,
+    headings,
+    h1Texts,
+    links,
+    images,
+    structuredData,
+    mainContentText,
+    wordCount,
+    authorText: authorText && authorText.length > 0 ? authorText : null,
+    publishedDate: publishedDate && publishedDate.length > 0 ? publishedDate : null,
+    modifiedDate: modifiedDate && modifiedDate.length > 0 ? modifiedDate : null,
+  };
+}

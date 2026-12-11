@@ -1,0 +1,40 @@
+{
+  "name": "@seo-auditor/worker",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@seo-auditor/aeo-engine": "workspace:*",
+    "@seo-auditor/backlink-engine": "workspace:*",
+    "@seo-auditor/crawler": "workspace:*",
+    "@seo-auditor/database": "workspace:*",
+    "@seo-auditor/integrations": "workspace:*",
+    "@seo-auditor/renderer": "workspace:*",
+    "@seo-auditor/report-engine": "workspace:*",
+    "@seo-auditor/scoring-engine": "workspace:*",
+    "@seo-auditor/seo-engine": "workspace:*",
+    "@seo-auditor/shared": "workspace:*",
+    "@seo-auditor/speed-engine": "workspace:*",
+    "bullmq": "^5.45.0",
+    "ioredis": "^5.5.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}
