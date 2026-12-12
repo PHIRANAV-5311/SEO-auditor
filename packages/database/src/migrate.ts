@@ -16,6 +16,7 @@ export async function runMigrations(conn: DatabaseConnection): Promise<void> {
     ? sql.replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;', '')
     : sql;
   await conn.executeSql(normalizedSql);
+  await conn.executeSql(`ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';`);
 
   await seedRubricAndRules(conn);
 }

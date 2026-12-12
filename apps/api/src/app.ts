@@ -10,13 +10,16 @@ import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import {
   auditConfigSchema,
+  CRAWLER_REGISTRY,
   createAuditRequestSchema,
+  CURRENT_RUBRIC,
   DEFAULT_AUDIT_CONFIG,
   forgotPasswordRequestSchema,
   loginRequestSchema,
   normalizeUrlPreserveParams,
   registerRequestSchema,
   resetPasswordRequestSchema,
+  SCORING_RULES,
   simulateProjectionSchema,
   updateFixStatusSchema,
   upsertIntegrationSchema,
@@ -274,7 +277,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     });
     setSessionCookie(reply, created.rawToken, 30 * 24 * 60 * 60);
     return reply.status(201).send({
-      user: { id: created.userId, email, name: parsed.data.name },
+      user: { id: created.userId, email, name: parsed.data.name, role: 'user' },
       organizationId: created.organizationId,
       token: created.rawToken,
     });
@@ -317,7 +320,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     });
     setSessionCookie(reply, rawToken, 30 * 24 * 60 * 60);
     return {
-      user: { id: user.id, email: user.email, name: user.name },
+      user: { id: user.id, email: user.email, name: user.name, role: user.role === 'admin' ? 'admin' : 'user' },
       organizationId,
       token: rawToken,
     };
@@ -341,6 +344,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
       userId: auth.userId,
       organizationId: auth.organizationId,
       isGuest: auth.isGuest,
+      role: auth.role,
       email: auth.email ?? null,
       name: auth.name ?? (auth.isGuest ? 'Guest User' : null),
     };
@@ -388,7 +392,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     return { ok: true };
   });
 
-  // Helper to verify audit ownership strictly at organization boundary
+  // Helper to verify audit ownership strictly at organization boundary (master admin has instance-wide R&D control)
   async function requireAuthorizedAudit(req: FastifyRequest, reply: FastifyReply, auditId: string) {
     const auth = await resolveAuthContext(db, req);
     if (!auth) {
@@ -400,11 +404,24 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
       reply.status(404).send({ error: 'Audit not found.' });
       return null;
     }
-    if (auditRow.organizationId !== auth.organizationId) {
+    if (auth.role !== 'admin' && auditRow.organizationId !== auth.organizationId) {
       reply.status(403).send({ error: 'Forbidden: audit belongs to another workspace.' });
       return null;
     }
     return { auth, audit: auditRow };
+  }
+
+  async function requireMasterAdmin(req: FastifyRequest, reply: FastifyReply) {
+    const auth = await resolveAuthContext(db, req);
+    if (!auth) {
+      reply.status(401).send({ error: 'Authentication required.' });
+      return null;
+    }
+    if (auth.role !== 'admin') {
+      reply.status(403).send({ error: 'Forbidden: Master Admin role required.' });
+      return null;
+    }
+    return auth;
   }
 
   // PROJECTS
@@ -481,6 +498,14 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
       return reply.status(403).send({
         error: 'Audits larger than 500 pages require a registered account to enforce crawl quotas.',
       });
+    }
+
+    // Clamp advanced R&D overrides for non-admin accounts
+    if (auth.role !== 'admin') {
+      if (config.concurrency > 15) config.concurrency = 15;
+      if (config.maxRenderPages !== undefined && config.maxRenderPages > 25) {
+        config.maxRenderPages = 25;
+      }
     }
 
     let projectId = parsed.data.projectId ?? defaultProjectId;
@@ -565,16 +590,19 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
   });
 
   // LIST AUDITS
-  app.get('/api/audits', async (req, reply) => {
+  app.get<{ Querystring: { scope?: string } }>('/api/audits', async (req, reply) => {
     const auth = await resolveAuthContext(db, req);
     if (!auth) return reply.status(401).send({ error: 'Authentication required' });
 
-    const rows = await db
-      .select()
-      .from(audits)
-      .where(eq(audits.organizationId, auth.organizationId))
-      .orderBy(desc(audits.createdAt))
-      .limit(50);
+    const showAllForAdmin = auth.role === 'admin' && req.query.scope === 'all';
+    const rows = showAllForAdmin
+      ? await db.select().from(audits).orderBy(desc(audits.createdAt)).limit(100)
+      : await db
+          .select()
+          .from(audits)
+          .where(eq(audits.organizationId, auth.organizationId))
+          .orderBy(desc(audits.createdAt))
+          .limit(50);
 
     const enriched = await Promise.all(
       rows.map(async (a) => {
@@ -1202,6 +1230,81 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
       return reply.redirect(`${frontendUrl}/integrations?gsc=connected`);
     },
   );
+
+  // R&D MASTER ADMIN CONTROL ROUTES
+  app.get('/api/admin/overview', async (req, reply) => {
+    const admin = await requireMasterAdmin(req, reply);
+    if (!admin) return;
+
+    const allUsers = await db
+      .select({
+        id: users.id,
+        email: users.email,
+        name: users.name,
+        role: users.role,
+        isGuest: users.isGuest,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .orderBy(desc(users.createdAt));
+
+    const allOrgs = await db.select().from(organizations).orderBy(desc(organizations.createdAt));
+    const allAudits = await db.select().from(audits).orderBy(desc(audits.createdAt)).limit(100);
+
+    const enrichedAudits = await Promise.all(
+      allAudits.map(async (a) => {
+        const [ov] = await db.select().from(overallScores).where(eq(overallScores.auditId, a.id));
+        const [cs] = await db.select().from(crawlSessions).where(eq(crawlSessions.auditId, a.id));
+        return {
+          ...a,
+          seoHealthScore: ov?.seoHealthScore ?? null,
+          aeoReadinessScore: ov?.aeoReadinessScore ?? null,
+          measurementCoverage: ov?.measurementCoverage ?? null,
+          coverage: cs?.coverageJson ?? null,
+        };
+      }),
+    );
+
+    return {
+      system: {
+        dbDriver: opts.dbDriver,
+        storageProvider: storage.provider,
+        crawlerUserAgent: process.env.CRAWLER_USER_AGENT ?? 'SEONEXABot/1.0 (+https://seonexa.example.com/crawler)',
+        counts: {
+          users: allUsers.length,
+          organizations: allOrgs.length,
+          audits: allAudits.length,
+        },
+      },
+      users: allUsers,
+      organizations: allOrgs,
+      audits: enrichedAudits,
+      rubric: CURRENT_RUBRIC,
+      scoringRules: Object.values(SCORING_RULES),
+      crawlerRegistry: CRAWLER_REGISTRY,
+    };
+  });
+
+  app.delete<{ Params: { auditId: string } }>('/api/admin/audits/:auditId', async (req, reply) => {
+    const admin = await requireMasterAdmin(req, reply);
+    if (!admin) return;
+    await db.delete(audits).where(eq(audits.id, req.params.auditId));
+    return { ok: true };
+  });
+
+  app.post<{ Params: { userId: string } }>('/api/admin/users/:userId/role', async (req, reply) => {
+    const admin = await requireMasterAdmin(req, reply);
+    if (!admin) return;
+    const body = (req.body ?? {}) as { role?: string };
+    if (body.role !== 'user' && body.role !== 'admin') {
+      return reply.status(400).send({ error: 'Role must be "user" or "admin".' });
+    }
+    await db
+      .update(users)
+      .set({ role: body.role, updatedAt: new Date() })
+      .where(eq(users.id, req.params.userId));
+    return { ok: true, userId: req.params.userId, role: body.role };
+  });
 
   return app;
 }

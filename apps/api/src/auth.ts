@@ -21,6 +21,7 @@ export interface AuthContext {
   userId: string | null;
   organizationId: string;
   isGuest: boolean;
+  role: 'user' | 'admin';
   email?: string;
   name?: string;
 }
@@ -90,6 +91,7 @@ export async function resolveAuthContext(db: AppDatabase, req: FastifyRequest): 
       userId: user.id,
       organizationId: session.organizationId,
       isGuest: session.isGuest,
+      role: user.role === 'admin' ? 'admin' : 'user',
       email: user.email,
       name: user.name,
     };
@@ -100,6 +102,7 @@ export async function resolveAuthContext(db: AppDatabase, req: FastifyRequest): 
     userId: null,
     organizationId: session.organizationId,
     isGuest: true,
+    role: 'user',
   };
 }
 
@@ -145,6 +148,7 @@ export async function createGuestSession(
       userId: null,
       organizationId: org!.id,
       isGuest: true,
+      role: 'user',
     },
     rawToken,
     defaultProjectId: project!.id,
@@ -210,4 +214,98 @@ export async function createUserAccountAndSession(params: {
     rawToken,
     sessionId: sess!.id,
   };
+}
+
+/**
+ * Idempotently creates or updates the master R&D Admin account when configured via environment variables.
+ */
+export async function ensureAdminAccount(params: {
+  db: AppDatabase;
+  email: string;
+  password: string;
+  name?: string;
+}): Promise<{ userId: string; organizationId: string; email: string }> {
+  const normalizedEmail = params.email.toLowerCase();
+  const passwordHash = await hashPassword(params.password);
+  const displayName = params.name?.trim() || 'SEONEXA R&D Master Admin';
+
+  const [existing] = await params.db.select().from(users).where(eq(users.email, normalizedEmail));
+  if (existing) {
+    await params.db
+      .update(users)
+      .set({
+        passwordHash,
+        name: displayName,
+        role: 'admin',
+        isGuest: false,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, existing.id));
+
+    const [proj] = await params.db
+      .select()
+      .from(projects)
+      .where(eq(projects.createdByUserId, existing.id))
+      .limit(1);
+
+    let organizationId = proj?.organizationId;
+    if (!organizationId) {
+      const [org] = await params.db
+        .insert(organizations)
+        .values({
+          name: 'SEONEXA R&D Master Workspace',
+          slug: `rnd-master-${randomBytes(4).toString('hex')}`,
+          isPersonal: false,
+        })
+        .returning();
+      organizationId = org!.id;
+      await params.db.insert(organizationMembers).values({
+        organizationId,
+        userId: existing.id,
+        role: 'owner',
+      });
+      await params.db.insert(projects).values({
+        organizationId,
+        name: 'R&D Master Project',
+        createdByUserId: existing.id,
+      });
+    }
+
+    return { userId: existing.id, organizationId, email: normalizedEmail };
+  }
+
+  const [user] = await params.db
+    .insert(users)
+    .values({
+      email: normalizedEmail,
+      passwordHash,
+      name: displayName,
+      role: 'admin',
+      isGuest: false,
+    })
+    .returning();
+
+  const [org] = await params.db
+    .insert(organizations)
+    .values({
+      name: 'SEONEXA R&D Master Workspace',
+      slug: `rnd-master-${randomBytes(4).toString('hex')}`,
+      isPersonal: false,
+    })
+    .returning();
+
+  await params.db.insert(organizationMembers).values({
+    organizationId: org!.id,
+    userId: user!.id,
+    role: 'owner',
+  });
+
+  await params.db.insert(projects).values({
+    organizationId: org!.id,
+    name: 'R&D Master Project',
+    description: 'Master Research & Development workspace',
+    createdByUserId: user!.id,
+  });
+
+  return { userId: user!.id, organizationId: org!.id, email: normalizedEmail };
 }

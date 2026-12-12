@@ -620,7 +620,7 @@ export async function executeAuditPipeline(
     const renderTargets = crawledRecords.filter(
       (p) => p.statusCode === 200 && !p.robotsBlocked && p.rawExtracted !== null,
     );
-    const maxRender = Math.min(renderTargets.length, deps.maxRenderPages ?? 15);
+    const maxRender = Math.min(renderTargets.length, config.maxRenderPages ?? deps.maxRenderPages ?? 15);
 
     if (config.enableRendering && maxRender > 0) {
       await emitProgress('rendering', `Rendering 0 of ${maxRender} pages in headless Chromium...`, {

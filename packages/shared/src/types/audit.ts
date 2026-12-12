@@ -43,6 +43,7 @@ export interface AuditConfig {
   excludePatterns: string[];
   deviceProfile: DeviceProfile;
   enableRendering: boolean;
+  maxRenderPages?: number;
   enablePageSpeed: boolean;
   pageSpeedSampleSize: number;
   competitorUrls: string[];

@@ -3,13 +3,14 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Activity, LayoutDashboard, Plug, Settings, ShieldCheck, LogOut, LogIn, Sun, Moon } from 'lucide-react';
+import { Activity, LayoutDashboard, Plug, Settings, ShieldCheck, ShieldAlert, LogOut, LogIn, Sun, Moon } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useTheme } from '@/components/Providers';
 
 interface MeResponse {
   userId: string | null;
   isGuest: boolean;
+  role?: 'user' | 'admin';
   email: string | null;
   name: string | null;
 }
@@ -36,6 +37,7 @@ export function Navbar() {
     { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { href: '/integrations', label: 'Integrations', icon: Plug },
     { href: '/settings', label: 'Settings', icon: Settings },
+    ...(me?.role === 'admin' ? [{ href: '/admin', label: 'R&D Admin', icon: ShieldAlert }] : []),
   ];
 
   return (
@@ -88,6 +90,11 @@ export function Navbar() {
 
           {me && !me.isGuest ? (
             <div className="flex items-center gap-2.5">
+              {me.role === 'admin' && (
+                <span className="hidden sm:inline whitespace-nowrap rounded-full border border-[#FF00E5]/40 bg-[#FF00E5]/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#FF00E5]">
+                  MASTER ADMIN
+                </span>
+              )}
               <span className="hidden sm:inline whitespace-nowrap text-xs text-slate-300 border border-white/10 rounded-full px-3 py-1 bg-white/5">
                 {me.name || me.email}
               </span>

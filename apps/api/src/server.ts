@@ -7,10 +7,23 @@ import {
   InMemoryProgressBus,
   RedisProgressBus,
 } from './app.js';
+import { ensureAdminAccount } from './auth.js';
 
 async function main() {
   const dbConn = await createDatabaseConnection();
   await runMigrations(dbConn);
+
+  const seedAdminEmail = process.env.SEED_ADMIN_EMAIL?.trim();
+  const seedAdminPassword = process.env.SEED_ADMIN_PASSWORD;
+  if (seedAdminEmail && seedAdminPassword) {
+    await ensureAdminAccount({
+      db: dbConn.db,
+      email: seedAdminEmail,
+      password: seedAdminPassword,
+      name: process.env.SEED_ADMIN_NAME,
+    });
+    console.log(`SEONEXA Master R&D Admin ready: ${seedAdminEmail}`);
+  }
 
   const storage = new ObjectStorageService();
   const redisUrl = process.env.REDIS_URL;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
@@ -32,8 +32,19 @@ export default function LandingPage() {
   const [includePatterns, setIncludePatterns] = useState('');
   const [excludePatterns, setExcludePatterns] = useState('');
   const [deviceProfile, setDeviceProfile] = useState<'mobile' | 'desktop'>('mobile');
+  const [maxRenderPages, setMaxRenderPages] = useState<number>(15);
+  const [authInfo, setAuthInfo] = useState<{ isGuest: boolean; role?: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiFetch<{ isGuest: boolean; role?: string }>('/api/auth/me')
+      .then(setAuthInfo)
+      .catch(() => setAuthInfo(null));
+  }, []);
+
+  const isAdmin = authInfo?.role === 'admin';
+  const isSignedIn = Boolean(authInfo && !authInfo.isGuest);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,6 +74,7 @@ export default function LandingPage() {
             .map((s) => s.trim())
             .filter(Boolean),
           deviceProfile,
+          ...(isAdmin ? { maxRenderPages } : {}),
         },
       };
       const res = await apiFetch<{ audit: { id: string } }>('/api/audits', {
@@ -184,9 +196,14 @@ export default function LandingPage() {
                   >
                     <option value={100}>100 pages (Default)</option>
                     <option value={500}>500 pages</option>
-                    <option value={2000}>2,000 pages (Account)</option>
-                    <option value={10000}>10,000 pages (Account)</option>
+                    <option value={2000}>2,000 pages {isSignedIn ? '(Unlocked)' : '(Account)'}</option>
+                    <option value={10000}>10,000 pages {isSignedIn ? '(Unlocked)' : '(Account)'}</option>
                   </select>
+                  {!isSignedIn && (
+                    <p className="mt-1 text-[10px] text-slate-400">
+                      Guest limit is 500 pages. Sign in to run 2,000–10,000 page audits.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -233,7 +250,7 @@ export default function LandingPage() {
                     <input
                       type="number"
                       min={1}
-                      max={15}
+                      max={isAdmin ? 25 : 15}
                       value={concurrency}
                       onChange={(e) => setConcurrency(Number(e.target.value))}
                       aria-label="Crawl concurrency"
@@ -241,6 +258,20 @@ export default function LandingPage() {
                     />
                   </div>
                 </div>
+
+                {isAdmin && (
+                  <div>
+                    <label className="block text-[#FF00E5] mb-1 font-medium">R&D Max Render Pages</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      value={maxRenderPages}
+                      onChange={(e) => setMaxRenderPages(Number(e.target.value))}
+                      className="w-full rounded-lg border border-[#FF00E5]/40 bg-[#0A0A0A] px-2.5 py-2 text-slate-200"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-slate-400 mb-1">HTTP Timeout (ms)</label>

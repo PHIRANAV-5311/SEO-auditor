@@ -4,6 +4,7 @@ import { ObjectStorageService } from '@seo-auditor/report-engine';
 import { SsrfBlockedError, validateAndResolveUrl, validateIpAddress } from '@seo-auditor/crawler';
 import {
   buildApiApp,
+  ensureAdminAccount,
   InMemoryProgressBus,
 } from '@seo-auditor/api';
 
@@ -152,6 +153,53 @@ describe('Security: Multi-User SaaS Data Isolation & Authorization', () => {
     });
     expect(ssrfReq.statusCode).toBe(400);
     expect((ssrfReq.json() as { error: string }).error).toContain('SSRF protection blocked');
+
+    // Non-admin user cannot access /api/admin/overview -> 403
+    const nonAdminOverview = await app.inject({
+      method: 'GET',
+      url: '/api/admin/overview',
+      headers: { authorization: `Bearer ${tokenA}` },
+    });
+    expect(nonAdminOverview.statusCode).toBe(403);
+
+    // Master Admin provisioning & instance-wide R&D control
+    await ensureAdminAccount({
+      db: conn.db,
+      email: 'admin@seonexa.local',
+      password: 'TestAdminPassword!99',
+      name: 'R&D Admin',
+    });
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { email: 'admin@seonexa.local', password: 'TestAdminPassword!99' },
+    });
+    expect(adminLogin.statusCode).toBe(200);
+    const adminToken = (adminLogin.json() as { token: string }).token;
+
+    const adminOverview = await app.inject({
+      method: 'GET',
+      url: '/api/admin/overview',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(adminOverview.statusCode).toBe(200);
+    expect((adminOverview.json() as { audits: Array<{ id: string }> }).audits.some((a) => a.id === auditIdA)).toBe(true);
+
+    // Admin can inspect User A's audit directly & launch 10,000-page audit
+    const adminReadA = await app.inject({
+      method: 'GET',
+      url: `/api/audits/${auditIdA}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(adminReadA.statusCode).toBe(200);
+
+    const adminBigAudit = await app.inject({
+      method: 'POST',
+      url: '/api/audits',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { url: 'http://127.0.0.1:65432/', config: { maxPages: 10000, concurrency: 20, maxRenderPages: 500 } },
+    });
+    expect(adminBigAudit.statusCode).toBe(201);
 
     await ssrfApp.close();
     await app.close();
