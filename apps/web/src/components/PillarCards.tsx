@@ -36,10 +36,10 @@ export function PillarCards({ pillars, aeoScore, aeoConfidence }: PillarCardsPro
         const barColor = !p.available
           ? 'bg-slate-700'
           : (p.score ?? 0) >= 80
-            ? 'bg-[#39FF14]'
+            ? 'bg-[#32E5A0]'
             : (p.score ?? 0) >= 55
-              ? 'bg-[#00F0FF]'
-              : 'bg-[#FF00E5]';
+              ? 'bg-[#00E6FF]'
+              : 'bg-[#FF637F]';
 
         return (
           <motion.div

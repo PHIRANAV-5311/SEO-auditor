@@ -1,4 +1,12 @@
-import type { ConfidenceLevel, FindingSeverity, PillarKey, FixStatus } from './audit.js';
+import type {
+  ConfidenceLevel,
+  EvidenceProvenance,
+  FindingSeverity,
+  LinkVerificationStatus,
+  PillarKey,
+  FixStatus,
+  StatusSource,
+} from './audit.js';
 
 export interface RubricVersionDefinition {
   version: string;
@@ -8,7 +16,7 @@ export interface RubricVersionDefinition {
   minimumReliabilityCoverage: number;
 }
 
-export const CURRENT_RUBRIC: RubricVersionDefinition = {
+export const RUBRIC_V4: RubricVersionDefinition = {
   version: '4.0.0',
   effectiveDate: '2026-01-01',
   description: 'SEONEXA V4 internal auditing rubric (not an official Google ranking score)',
@@ -20,6 +28,27 @@ export const CURRENT_RUBRIC: RubricVersionDefinition = {
   },
   minimumReliabilityCoverage: 0.5,
 };
+
+export const RUBRIC_V5: RubricVersionDefinition = {
+  version: '5.0.0',
+  effectiveDate: '2026-12-12',
+  description:
+    'SEONEXA V5 precision-hardened auditing rubric with provenance, resource isolation, and root-cause grouping (not an official Google ranking score)',
+  weights: {
+    technical: 0.3,
+    onpage: 0.3,
+    speed: 0.2,
+    offpage: 0.2,
+  },
+  minimumReliabilityCoverage: 0.5,
+};
+
+export const RUBRIC_VERSIONS: Record<string, RubricVersionDefinition> = {
+  '4.0.0': RUBRIC_V4,
+  '5.0.0': RUBRIC_V5,
+};
+
+export const CURRENT_RUBRIC: RubricVersionDefinition = RUBRIC_V5;
 
 export interface ScoringRuleDefinition {
   ruleId: string;
@@ -41,6 +70,11 @@ export interface ScoringRuleDefinition {
 
 export interface FindingEvidenceRecord {
   url: string;
+  targetUrl?: string;
+  httpMethod?: 'GET' | 'HEAD';
+  statusCode?: number;
+  statusSource?: StatusSource;
+  verificationStatus?: LinkVerificationStatus;
   detectedValue: string;
   expectedCondition: string;
   htmlElement?: string;
@@ -49,6 +83,9 @@ export interface FindingEvidenceRecord {
   screenshotKey?: string;
   rawSnapshotKey?: string;
   renderedSnapshotKey?: string;
+  sourcePagesSample?: string[];
+  uniqueSourcePagesCount?: number;
+  rawOccurrencesCount?: number;
 }
 
 export interface NormalizedFinding {
@@ -61,6 +98,7 @@ export interface NormalizedFinding {
   description: string;
   severity: FindingSeverity;
   confidence: ConfidenceLevel;
+  provenance?: EvidenceProvenance;
   confidenceExplanation: string;
   detectionMethod: string;
   source: string;
@@ -81,10 +119,36 @@ export interface PillarScoreResult {
   maxPossibleScore: number;
   deductionsApplied: number;
   findingCount: number;
+  uniqueIssueGroupsCount?: number;
+  rawOccurrencesCount?: number;
   criticalCount: number;
   highCount: number;
   confidence: ConfidenceLevel;
+  coverageNote?: string;
   methodologyNote: string;
+}
+
+export interface FindingSummaryCounts {
+  uniqueIssueGroups: number;
+  uniqueAffectedPages: number;
+  rawOccurrences: number;
+  criticalFindings: number;
+  highFindings: number;
+  mediumFindings: number;
+  lowFindings: number;
+  informationalFindings: number;
+  unverifiedObservations: number;
+}
+
+export interface DeductionLedgerEntry {
+  ruleId: string;
+  issueFamily: string;
+  category: PillarKey;
+  uniqueAffectedPages: number;
+  rawOccurrences: number;
+  deductionApplied: number;
+  cap: number;
+  confidence: ConfidenceLevel;
 }
 
 export interface OverallScoreResult {
@@ -95,6 +159,8 @@ export interface OverallScoreResult {
   suppressedReason?: string;
   pillarScores: PillarScoreResult[];
   aeoReadinessScore: AeoScoreBreakdown;
+  findingSummary?: FindingSummaryCounts;
+  deductionLedger?: DeductionLedgerEntry[];
   methodologyDisclaimer: string;
   calculatedAt: string;
 }
@@ -104,15 +170,31 @@ export interface AeoSubscore {
   label: string;
   score: number;
   maxScore: number;
+  evaluatedPagesCount?: number;
   confidence: ConfidenceLevel;
   isHeuristic: boolean;
   details: string[];
 }
 
+export interface AeoPageEvidence {
+  url: string;
+  evaluated: boolean;
+  hasSchema: boolean;
+  hasEntityOrgOrWebsite: boolean;
+  hasAttribution: boolean;
+  hasQuestionHeading: boolean;
+  hasFactualNumbers: boolean;
+  extractabilityPoints: number;
+  explanations: string[];
+}
+
 export interface AeoScoreBreakdown {
   score: number;
   confidence: ConfidenceLevel;
+  evaluatedPagesCount?: number;
+  isProvisionalSample?: boolean;
   subscores: AeoSubscore[];
+  pageEvidence?: AeoPageEvidence[];
   methodologyNote: string;
   disclaimer: string;
 }
@@ -125,6 +207,7 @@ export interface RecommendationItem {
   category: PillarKey | 'aeo';
   title: string;
   affectedPagesCount: number;
+  rawOccurrencesCount?: number;
   sampleAffectedUrls: string[];
   evidenceSummary: string;
   whyItMatters: string;

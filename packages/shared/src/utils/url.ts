@@ -1,3 +1,5 @@
+import type { ResourceType, TelemetryNodePageType } from '../types/audit.js';
+
 export interface NormalizedUrlResult {
   originalUrl: string;
   normalizedUrl: string;
@@ -143,4 +145,162 @@ export function isUrlInScope(
   }
 
   return { allowed: true };
+}
+
+/**
+ * Recognizes confirmed Cloudflare email-obfuscation markup without suppressing
+ * legitimate /cdn-cgi/image or other Cloudflare utility endpoints.
+ */
+export function isCloudflareEmailProtectionContext(params: {
+  href?: string | null;
+  classAttr?: string | null;
+  dataCfEmail?: string | null;
+  hasCfEmailChild?: boolean;
+  pageHasEmailDecodeScript?: boolean;
+}): boolean {
+  const href = (params.href ?? '').toLowerCase();
+  const classAttr = (params.classAttr ?? '').toLowerCase();
+  const hasCfClass = /\b__cf_email__\b/.test(classAttr);
+  const hasDataCfEmail = Boolean(params.dataCfEmail?.trim()) || Boolean(params.hasCfEmailChild);
+  const isCfEmailEndpoint = /\/cdn-cgi\/l\/email-protection(?:[#?/]|$)/.test(href);
+
+  if (isCfEmailEndpoint || hasDataCfEmail || hasCfClass) {
+    return true;
+  }
+  if (params.pageHasEmailDecodeScript && href.includes('email-protection#')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Classifies a URL + optional response Content-Type into an explicit ResourceType.
+ * Uses actual Content-Type first when known, falling back to URL pathname extensions.
+ */
+export function classifyResourceType(url: string, contentType?: string | null): ResourceType {
+  if (isCloudflareEmailProtectionContext({ href: url })) {
+    return 'EMAIL_OBFUSCATION';
+  }
+
+  const ct = (contentType ?? '').toLowerCase().split(';')[0]?.trim() ?? '';
+  if (ct) {
+    if (ct === 'text/html' || ct === 'application/xhtml+xml') return 'HTML_PAGE';
+    if (ct === 'application/pdf') return 'PDF_DOCUMENT';
+    if (
+      ct.includes('wordprocessingml') ||
+      ct.includes('spreadsheetml') ||
+      ct.includes('presentationml') ||
+      ct === 'application/msword' ||
+      ct === 'application/vnd.ms-excel' ||
+      ct === 'application/vnd.ms-powerpoint'
+    ) {
+      return 'OFFICE_DOCUMENT';
+    }
+    if (ct.startsWith('image/')) return 'IMAGE';
+    if (ct === 'text/css') return 'CSS';
+    if (ct.includes('javascript') || ct === 'application/ecmascript') return 'JAVASCRIPT';
+    if (ct.startsWith('font/') || ct.includes('fontobject') || ct === 'application/font-woff') return 'FONT';
+    if (ct.startsWith('video/')) return 'VIDEO';
+    if (ct.startsWith('audio/')) return 'AUDIO';
+    if (ct.includes('zip') || ct.includes('gzip') || ct.includes('x-tar') || ct.includes('rar')) return 'ARCHIVE';
+    if (ct === 'application/octet-stream') return 'OTHER_BINARY';
+  }
+
+  let pathname = '';
+  try {
+    pathname = new URL(url).pathname.toLowerCase();
+  } catch {
+    pathname = url.toLowerCase().split('?')[0] ?? '';
+  }
+
+  if (/\.pdf$/.test(pathname)) return 'PDF_DOCUMENT';
+  if (/\.(docx?|xlsx?|pptx?|odt|ods|rtf)$/.test(pathname)) return 'OFFICE_DOCUMENT';
+  if (/\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?)$/.test(pathname)) return 'IMAGE';
+  if (/\.css$/.test(pathname)) return 'CSS';
+  if (/\.(mjs|cjs|js)$/.test(pathname)) return 'JAVASCRIPT';
+  if (/\.(woff2?|ttf|otf|eot)$/.test(pathname)) return 'FONT';
+  if (/\.(mp4|webm|mov|avi|mkv)$/.test(pathname)) return 'VIDEO';
+  if (/\.(mp3|wav|ogg|m4a|flac)$/.test(pathname)) return 'AUDIO';
+  if (/\.(zip|tar|gz|tgz|rar|7z)$/.test(pathname)) return 'ARCHIVE';
+
+  if (!ct) {
+    // No extension or HTML extension without Content-Type yet -> candidate HTML page
+    if (pathname === '' || pathname === '/' || /\.(html?|xhtml|php|aspx?|jsp)$/.test(pathname) || !/\.[a-z0-9]{2,6}$/.test(pathname)) {
+      return 'HTML_PAGE';
+    }
+    return 'UNKNOWN';
+  }
+
+  return 'UNKNOWN';
+}
+
+export function getCrawlerIdentity(env: Record<string, string | undefined> = process.env): {
+  userAgent: string;
+  contactUrl: string;
+} {
+  const baseUrl = (env.APP_BASE_URL ?? env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/$/, '');
+  const contactUrl = env.CRAWLER_CONTACT_URL?.trim() || `${baseUrl}/crawler`;
+  const userAgent = env.CRAWLER_USER_AGENT?.trim() || `SEONEXABot/1.0 (+${contactUrl})`;
+  return { userAgent, contactUrl };
+}
+
+/**
+ * Classifies a crawled or discovered URL into a semantic topology node type.
+ */
+export function classifyTelemetryPageType(params: {
+  url: string;
+  seedOrigin: string;
+  statusCode?: number | null;
+  hasRedirect?: boolean;
+  processed?: boolean;
+  depth?: number;
+}): TelemetryNodePageType {
+  if (params.processed === false && (params.statusCode === null || params.statusCode === undefined)) {
+    return 'unprocessed';
+  }
+  if (params.statusCode === 0 || (params.statusCode !== null && params.statusCode !== undefined && params.statusCode >= 400)) {
+    return 'failed';
+  }
+  if (params.hasRedirect || (params.statusCode !== null && params.statusCode !== undefined && params.statusCode >= 300 && params.statusCode < 400)) {
+    return 'redirect';
+  }
+  try {
+    const parsed = new URL(params.url);
+    const seed = new URL(params.seedOrigin);
+    if (parsed.origin !== seed.origin) {
+      return 'external';
+    }
+    const p = parsed.pathname.toLowerCase();
+    if (p === '/' || p === '' || params.depth === 0) {
+      return 'homepage';
+    }
+    if (/\/(blog|news|articles?|posts?|insights?|journal|stories)(\/|$)/.test(p)) {
+      return 'blog';
+    }
+    if (/\/(categor(y|ies)|collections?|topics?|tags?|departments?|programs?|academics?)(\/|$)/.test(p)) {
+      return 'category';
+    }
+    if (/\/(products?|services?|solutions?|shop|store|item|pricing|courses?)(\/|$)/.test(p)) {
+      return 'product_service';
+    }
+    return 'internal';
+  } catch {
+    return 'internal';
+  }
+}
+
+export function formatTelemetryUrlLabel(url: string, seedOrigin: string): string {
+  try {
+    const parsed = new URL(url);
+    const seed = new URL(seedOrigin);
+    if (parsed.origin === seed.origin) {
+      if (parsed.pathname === '/' && !parsed.search) return 'Homepage (/)';
+      const combined = `${parsed.pathname}${parsed.search}`;
+      return combined.length > 44 ? `${combined.slice(0, 41)}...` : combined;
+    }
+    const hostPath = `${parsed.hostname}${parsed.pathname}`;
+    return hostPath.length > 44 ? `${hostPath.slice(0, 41)}...` : hostPath;
+  } catch {
+    return url.length > 44 ? `${url.slice(0, 41)}...` : url;
+  }
 }

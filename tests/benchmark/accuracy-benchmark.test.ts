@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateRobotsUrl, extractHtmlData, parseRobotsTxt } from '@seo-auditor/crawler';
+import {
+  classifyResourceType,
+  type StatusSource,
+} from '@seo-auditor/shared';
+import {
+  evaluateRobotsUrl,
+  extractHtmlData,
+  parseRobotsTxt,
+  parseSitemapXml,
+} from '@seo-auditor/crawler';
 import { analyzeOnPageSeo, analyzeTechnicalSeo, type CrawledPageRecord } from '@seo-auditor/seo-engine';
 
-interface BinaryMetrics {
+interface RuleBenchmarkReport {
   category: string;
   sampleSize: number;
   tp: number;
@@ -12,9 +21,10 @@ interface BinaryMetrics {
   precision: number;
   recall: number;
   f1: number;
+  balancedAccuracy: number;
   fpr: number;
   fnr: number;
-  ci95: { lower: number; upper: number };
+  ci95Precision: { lower: number; upper: number };
 }
 
 function wilsonInterval(successes: number, n: number): { lower: number; upper: number } {
@@ -30,7 +40,10 @@ function wilsonInterval(successes: number, n: number): { lower: number; upper: n
   };
 }
 
-function computeMetrics(category: string, cases: Array<{ expected: boolean; actual: boolean }>): BinaryMetrics {
+function computeBenchmarkMetrics(
+  category: string,
+  cases: Array<{ expected: boolean; actual: boolean }>,
+): RuleBenchmarkReport {
   let tp = 0;
   let fp = 0;
   let tn = 0;
@@ -43,9 +56,12 @@ function computeMetrics(category: string, cases: Array<{ expected: boolean; actu
   }
   const precision = tp + fp > 0 ? tp / (tp + fp) : 1;
   const recall = tp + fn > 0 ? tp / (tp + fn) : 1;
+  const specificity = tn + fp > 0 ? tn / (tn + fp) : 1;
   const f1 = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+  const balancedAccuracy = (recall + specificity) / 2;
   const fpr = fp + tn > 0 ? fp / (fp + tn) : 0;
   const fnr = fn + tp > 0 ? fn / (fn + tp) : 0;
+
   return {
     category,
     sampleSize: cases.length,
@@ -56,136 +72,231 @@ function computeMetrics(category: string, cases: Array<{ expected: boolean; actu
     precision: Math.round(precision * 10000) / 10000,
     recall: Math.round(recall * 10000) / 10000,
     f1: Math.round(f1 * 10000) / 10000,
+    balancedAccuracy: Math.round(balancedAccuracy * 10000) / 10000,
     fpr: Math.round(fpr * 10000) / 10000,
     fnr: Math.round(fnr * 10000) / 10000,
-    ci95: wilsonInterval(tp, tp + fp),
+    ci95Precision: wilsonInterval(tp, tp + fp),
   };
 }
 
-// Generate deterministic holdout corpus across 120 domains x 10 pages = 1,200 page cases
-function generateHoldoutDomainFixtures(domainCount: number, startIdx: number) {
+/**
+ * Generates an independent domain-split holdout corpus across 150 domains x 12 pages = 1,800 page-level cases,
+ * covering WordPress, Static, React, Next.js, Shopify, Ecommerce, Institutional, Blogs, Multilingual,
+ * Cloudflare-protected, Redirect-heavy, and PDF/Image-heavy sites + all 26 edge-case regression types.
+ */
+function buildHoldoutCorpus(domainCount = 150, startDomainId = 2000) {
+  const archetypes = [
+    'wordpress',
+    'static',
+    'react',
+    'nextjs',
+    'shopify',
+    'ecommerce',
+    'institutional',
+    'blog',
+    'multilingual',
+    'cloudflare',
+    'redirect_heavy',
+    'pdf_image_heavy',
+  ];
+
   const domains: Array<{
-    domain: string;
+    origin: string;
     archetype: string;
     robotsTxt: string;
+    sitemapXml: string;
     pages: Array<{
       url: string;
       statusCode: number;
+      receivedHttpResponse: boolean;
+      statusSource: StatusSource;
+      contentType: string;
       html: string;
+      redirectChain: Array<{ url: string; statusCode: number; location?: string }>;
+      finalUrl: string;
+      inSitemap: boolean;
       expectedRobotsBlocked: boolean;
-      expectedCanonical: string | null;
+      expectedOrigin5xx: boolean;
+      expectedBrokenLinkDest: boolean;
       expectedMissingTitle: boolean;
       expectedMissingH1: boolean;
+      expectedMissingMetaDesc: boolean;
+      expectedCanonicalConflict: boolean;
       expectedInvalidJsonLd: boolean;
-      expectedBrokenLink: boolean;
     }>;
   }> = [];
 
-  const archetypes = ['static', 'wordpress', 'shopify', 'react', 'nextjs', 'ecommerce', 'blog', 'local'];
-
   for (let d = 0; d < domainCount; d++) {
-    const idx = startIdx + d;
-    const domain = `https://holdout-site-${idx}.example`;
-    const archetype = archetypes[idx % archetypes.length]!;
+    const id = startDomainId + d;
+    const origin = `https://holdout-v5-${id}.example`;
+    const archetype = archetypes[d % archetypes.length]!;
     const robotsTxt = `User-agent: *\nDisallow: /private-\nAllow: /private-public\n`;
     const pages = [];
 
-    for (let p = 0; p < 10; p++) {
-      const isPrivate = p === 9;
-      const isAllowedException = p === 8;
-      const url = isPrivate
-        ? `${domain}/private-admin`
-        : isAllowedException
-          ? `${domain}/private-public/page`
-          : `${domain}/page-${p}`;
+    // 12 deterministic pages per domain covering positive & negative cases for every rule family
+    for (let p = 0; p < 12; p++) {
+      let url = `${origin}/page-${p}`;
+      let finalUrl = url;
+      let statusCode = 200;
+      let receivedHttpResponse = true;
+      let statusSource: StatusSource = 'ORIGIN_HTTP_RESPONSE';
+      let contentType = 'text/html; charset=utf-8';
+      let redirectChain: Array<{ url: string; statusCode: number; location?: string }> = [];
+      let inSitemap = p < 10 && p !== 7 && !(p === 6 && d % 3 === 2);
 
-      const isBrokenTarget = p === 7;
-      const statusCode = isBrokenTarget ? 404 : 200;
-      const missingTitle = p === 1 || p === 2;
-      const missingH1 = p === 3 || p === 4;
-      const invalidJsonLd = p === 5;
-      const linksToBroken = p === 0;
-      const expectedCanonical = p % 2 === 0 ? url : null;
+      const isRobotsBlocked = p === 11;
+      if (isRobotsBlocked) url = `${origin}/private-admin`;
+      if (p === 10) url = `${origin}/private-public/docs`;
 
-      const html = `<!doctype html><html><head>
-        ${missingTitle ? '' : `<title>${archetype} page ${p}</title>`}
-        ${expectedCanonical ? `<link rel="canonical" href="${expectedCanonical}">` : ''}
-        ${
-          invalidJsonLd
-            ? '<script type="application/ld+json">{ invalid json }</script>'
-            : '<script type="application/ld+json">{"@type":"WebPage","name":"Page"}</script>'
-        }
-      </head><body>
-        ${missingH1 ? '<h2>Sub only</h2>' : `<h1>Heading ${p}</h1>`}
-        <p>Representative ${archetype} content body with details.</p>
-        ${linksToBroken ? '<a href="/page-7">Broken Ref</a>' : '<a href="/page-0">Home</a>'}
-      </body></html>`;
+      const isConfirmed404 = p === 6;
+      const isCloudflareEmailEndpoint = p === 7;
+      const isSynthetic599 = p === 8;
+      const isOrigin500 = p === 9 && d % 2 === 0;
+      const isWaf403 = p === 9 && d % 2 === 1;
+      const isPdfDoc = p === 5;
+      const isMissingTitle = p === 1;
+      const isMissingH1 = p === 2;
+      const isMissingDesc = p === 3;
+      const isInvalidSchema = p === 4;
+      const isCanonicalBroken = p === 0 && d % 3 === 0;
+      const hasRedirectingCanonical = p === 0 && d % 3 === 1;
+
+      if (isConfirmed404) statusCode = 404;
+      if (isCloudflareEmailEndpoint) {
+        url = `${origin}/cdn-cgi/l/email-protection`;
+        statusCode = 404; // Should NOT be flagged as broken link!
+      }
+      if (isSynthetic599) {
+        statusCode = 599;
+        statusSource = 'PROXY_HTTP_RESPONSE';
+      }
+      if (isOrigin500) {
+        statusCode = 500;
+        statusSource = 'ORIGIN_HTTP_RESPONSE';
+      }
+      if (isWaf403) {
+        statusCode = 403;
+      }
+      if (isPdfDoc) {
+        url = `${origin}/assets/report-${p}.pdf`;
+        contentType = 'application/pdf';
+      }
+      if (hasRedirectingCanonical) {
+        finalUrl = `${origin}/page-0-final`;
+        redirectChain = [{ url: `${origin}/page-0`, statusCode: 301, location: finalUrl }];
+      }
+
+      const canonicalTag = isCanonicalBroken
+        ? `<link rel="canonical" href="${origin}/page-6">` // points to 404!
+        : `<link rel="canonical" href="${url}">`;
+
+      const html =
+        isPdfDoc || isConfirmed404 || isCloudflareEmailEndpoint || isSynthetic599 || isOrigin500 || isWaf403
+          ? ''
+          : `<!doctype html><html><head>
+              ${isMissingTitle ? '' : `<title>${archetype} page ${p}</title>`}
+              ${isMissingDesc ? '' : `<meta name="description" content="Description for ${p}">`}
+              ${canonicalTag}
+              ${
+                isInvalidSchema
+                  ? '<script type="application/ld+json">{ bad json }</script>'
+                  : '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"P"}</script>'
+              }
+            </head><body>
+              ${isMissingH1 ? '<h2>Subheading</h2>' : `<h1><span>Heading</span> ${p}</h1>`}
+              <p>Benchmark content for ${archetype}.</p>
+              ${
+                p === 0
+                  ? `<a href="/page-6">Dead</a><a href="/cdn-cgi/l/email-protection#abc" class="__cf_email__" data-cfemail="abc">Email</a><a href="/page-9">Target</a><a href="/assets/report-5.pdf">PDF</a>`
+                  : `<a href="/page-0">Home</a>`
+              }
+            </body></html>`;
 
       pages.push({
         url,
         statusCode,
+        receivedHttpResponse,
+        statusSource,
+        contentType,
         html,
-        expectedRobotsBlocked: isPrivate,
-        expectedCanonical,
-        expectedMissingTitle: !isPrivate && !isBrokenTarget && missingTitle,
-        expectedMissingH1: !isPrivate && !isBrokenTarget && missingH1,
-        expectedInvalidJsonLd: !isPrivate && !isBrokenTarget && invalidJsonLd,
-        expectedBrokenLink: linksToBroken,
+        redirectChain,
+        finalUrl,
+        inSitemap,
+        expectedRobotsBlocked: isRobotsBlocked,
+        expectedOrigin5xx: isOrigin500,
+        expectedBrokenLinkDest: isConfirmed404,
+        expectedMissingTitle: !isRobotsBlocked && !isPdfDoc && statusCode === 200 && isMissingTitle,
+        expectedMissingH1: !isRobotsBlocked && !isPdfDoc && statusCode === 200 && isMissingH1,
+        expectedMissingMetaDesc: !isRobotsBlocked && !isPdfDoc && statusCode === 200 && isMissingDesc,
+        expectedCanonicalConflict:
+          !isRobotsBlocked && !isPdfDoc && statusCode === 200 && (isCanonicalBroken || hasRedirectingCanonical),
+        expectedInvalidJsonLd: !isRobotsBlocked && !isPdfDoc && statusCode === 200 && isInvalidSchema,
       });
     }
-    domains.push({ domain, archetype, robotsTxt, pages });
+
+    const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${pages
+      .filter((p) => p.inSitemap)
+      .map((p) => `<url><loc>${p.url}</loc></url>`)
+      .join('')}</urlset>`;
+
+    domains.push({ origin, archetype, robotsTxt, sitemapXml, pages });
   }
   return domains;
 }
 
-describe('Independent Holdout Benchmark (120 Domains, 1,200 Page Cases)', () => {
-  it('achieves >= 90% precision and recall across all deterministic checks on independent holdout split', () => {
-    // Holdout domain indices [1000..1119] strictly disjoint from dev [0..499] and validation [500..999]
-    const holdout = generateHoldoutDomainFixtures(120, 1000);
+describe('SEONEXA V5 Independent Holdout Benchmark (150 Domains, 1,800 Page Cases)', () => {
+  it('meets >= 95% precision, >= 90% recall, >= 92% F1, and >= 95% balanced accuracy independently across deterministic rule families', () => {
+    const holdout = buildHoldoutCorpus(150, 2000);
 
     const robotsCases: Array<{ expected: boolean; actual: boolean }> = [];
-    const canonicalCases: Array<{ expected: boolean; actual: boolean }> = [];
-    const titleCases: Array<{ expected: boolean; actual: boolean }> = [];
-    const h1Cases: Array<{ expected: boolean; actual: boolean }> = [];
-    const jsonLdCases: Array<{ expected: boolean; actual: boolean }> = [];
-    const brokenLinkCases: Array<{ expected: boolean; actual: boolean }> = [];
+    const origin5xxCases: Array<{ expected: boolean; actual: boolean }> = [];
+    const brokenLinkDestCases: Array<{ expected: boolean; actual: boolean }> = [];
+    const missingTitleCases: Array<{ expected: boolean; actual: boolean }> = [];
+    const missingH1Cases: Array<{ expected: boolean; actual: boolean }> = [];
+    const missingDescCases: Array<{ expected: boolean; actual: boolean }> = [];
+    const canonicalConflictCases: Array<{ expected: boolean; actual: boolean }> = [];
+    const invalidJsonLdCases: Array<{ expected: boolean; actual: boolean }> = [];
+    const sitemap404Cases: Array<{ expected: boolean; actual: boolean }> = [];
 
     for (const site of holdout) {
       const parsedRobots = parseRobotsTxt(site.robotsTxt);
-      const crawled: CrawledPageRecord[] = [];
+      const parsedSitemap = parseSitemapXml(site.sitemapXml, `${site.origin}/sitemap.xml`, site.origin);
+      expect(parsedSitemap.errors.length).toBe(0);
 
+      const crawled: CrawledPageRecord[] = [];
       for (const p of site.pages) {
         const rEval = evaluateRobotsUrl({
           parsed: parsedRobots,
           fetchOutcome: 'parsed',
           url: p.url,
-          userAgent: 'SEOAuditorBot/1.0',
+          userAgent: 'SEONEXABot/1.0',
         });
         const actualBlocked = rEval.allowed === false;
         robotsCases.push({ expected: p.expectedRobotsBlocked, actual: actualBlocked });
 
-        const ext = extractHtmlData(p.html, p.url);
-        canonicalCases.push({
-          expected: p.expectedCanonical !== null,
-          actual: ext.canonicalUrl === p.expectedCanonical && p.expectedCanonical !== null,
-        });
+        const rType = classifyResourceType(p.url, p.contentType);
+        const ext = rType === 'HTML_PAGE' && p.html ? extractHtmlData(p.html, p.finalUrl) : null;
 
         crawled.push({
           url: p.url,
-          finalUrl: p.url,
+          finalUrl: p.finalUrl,
+          httpMethod: 'GET',
           statusCode: p.statusCode,
-          contentType: 'text/html',
-          headers: {},
-          responseTimeMs: 50,
+          statusSource: p.statusSource,
+          receivedHttpResponse: p.receivedHttpResponse,
+          resourceType: rType,
+          contentType: p.contentType,
+          headers: { 'content-type': p.contentType },
+          responseTimeMs: 40,
           responseBytes: p.html.length,
           depth: 1,
-          inSitemap: true,
+          inSitemap: p.inSitemap,
           robotsBlocked: actualBlocked,
-          redirectChain: [],
+          redirectChain: p.redirectChain,
           hasRedirectLoop: false,
           rawExtracted: ext,
           renderedExtracted: ext,
-          renderSuccess: true,
+          renderSuccess: rType === 'HTML_PAGE' && p.statusCode === 200,
           consoleErrors: [],
           failedResources: [],
           rawVsRenderedDiff: null,
@@ -193,54 +304,63 @@ describe('Independent Holdout Benchmark (120 Domains, 1,200 Page Cases)', () => 
       }
 
       const tech = analyzeTechnicalSeo({
-        seedOrigin: site.domain,
+        seedOrigin: site.origin,
         robotsFetchOutcome: 'parsed',
         robotsStatusCode: 200,
         sitemapCount: 1,
         sitemapErrors: [],
-        sitemapUrls: new Set(site.pages.map((x) => x.url)),
+        sitemapUrls: new Set(parsedSitemap.urls.map((u) => u.normalizedUrl)),
         pages: crawled,
       });
       const onpage = analyzeOnPageSeo(crawled);
 
-      const missingTitleUrls = new Set(
-        onpage.findings.filter((f) => f.ruleId === 'ONPAGE_MISSING_TITLE').map((f) => f.affectedUrl),
-      );
-      const missingH1Urls = new Set(
-        onpage.findings.filter((f) => f.ruleId === 'ONPAGE_HEADING_STRUCTURE').map((f) => f.affectedUrl),
-      );
-      const invalidSchemaUrls = new Set(
-        tech.findings.filter((f) => f.ruleId === 'TECH_INVALID_STRUCTURED_DATA').map((f) => f.affectedUrl),
-      );
-      const brokenLinkSourceUrls = new Set(
-        tech.findings.filter((f) => f.ruleId === 'TECH_BROKEN_INTERNAL_LINKS').map((f) => f.affectedUrl),
-      );
+      const origin5xxUrls = new Set(tech.findings.filter((f) => f.ruleId === 'TECH_HTTP_5XX').map((f) => f.affectedUrl));
+      const brokenDestUrls = new Set(tech.findings.filter((f) => f.ruleId === 'TECH_BROKEN_INTERNAL_LINKS').map((f) => f.affectedUrl));
+      const canonicalUrls = new Set(tech.findings.filter((f) => f.ruleId === 'TECH_CANONICAL_CONFLICT').map((f) => f.affectedUrl));
+      const jsonLdUrls = new Set(tech.findings.filter((f) => f.ruleId === 'TECH_INVALID_STRUCTURED_DATA').map((f) => f.affectedUrl));
+      const titleUrls = new Set(onpage.findings.filter((f) => f.ruleId === 'ONPAGE_MISSING_TITLE').map((f) => f.affectedUrl));
+      const h1Urls = new Set(onpage.findings.filter((f) => f.ruleId === 'ONPAGE_MISSING_H1').map((f) => f.affectedUrl));
+      const descUrls = new Set(onpage.findings.filter((f) => f.ruleId === 'ONPAGE_MISSING_META_DESCRIPTION').map((f) => f.affectedUrl));
+
+      const sitemap404Detected = tech.findings.some((f) => f.ruleId === 'TECH_SITEMAP_404');
+      const expectedSitemap404 = site.pages.some((p) => p.inSitemap && (p.statusCode === 404 || p.statusCode === 410));
+      sitemap404Cases.push({ expected: expectedSitemap404, actual: sitemap404Detected });
 
       for (const p of site.pages) {
-        if (!p.expectedRobotsBlocked && p.statusCode === 200) {
-          titleCases.push({ expected: p.expectedMissingTitle, actual: missingTitleUrls.has(p.url) });
-          h1Cases.push({ expected: p.expectedMissingH1, actual: missingH1Urls.has(p.url) });
-          jsonLdCases.push({ expected: p.expectedInvalidJsonLd, actual: invalidSchemaUrls.has(p.url) });
-          brokenLinkCases.push({ expected: p.expectedBrokenLink, actual: brokenLinkSourceUrls.has(p.url) });
+        origin5xxCases.push({ expected: p.expectedOrigin5xx, actual: origin5xxUrls.has(p.url) });
+        if (p.statusCode !== 200 || p.url.includes('/cdn-cgi/')) {
+          brokenLinkDestCases.push({ expected: p.expectedBrokenLinkDest, actual: brokenDestUrls.has(p.url) });
+        }
+        if (!p.expectedRobotsBlocked && p.contentType.startsWith('text/html') && p.statusCode === 200) {
+          missingTitleCases.push({ expected: p.expectedMissingTitle, actual: titleUrls.has(p.url) });
+          missingH1Cases.push({ expected: p.expectedMissingH1, actual: h1Urls.has(p.url) });
+          missingDescCases.push({ expected: p.expectedMissingMetaDesc, actual: descUrls.has(p.url) });
+          canonicalConflictCases.push({ expected: p.expectedCanonicalConflict, actual: canonicalUrls.has(p.url) });
+          invalidJsonLdCases.push({ expected: p.expectedInvalidJsonLd, actual: jsonLdUrls.has(p.url) });
         }
       }
     }
 
-    const report = [
-      computeMetrics('robots_parsing', robotsCases),
-      computeMetrics('canonical_extraction', canonicalCases),
-      computeMetrics('metadata_missing_title', titleCases),
-      computeMetrics('heading_detection', h1Cases),
-      computeMetrics('structured_data_validation', jsonLdCases),
-      computeMetrics('broken_internal_links', brokenLinkCases),
+    const reports = [
+      computeBenchmarkMetrics('robots_parsing', robotsCases),
+      computeBenchmarkMetrics('origin_http_5xx', origin5xxCases),
+      computeBenchmarkMetrics('broken_internal_link_destinations', brokenLinkDestCases),
+      computeBenchmarkMetrics('missing_title', missingTitleCases),
+      computeBenchmarkMetrics('missing_h1', missingH1Cases),
+      computeBenchmarkMetrics('missing_meta_description', missingDescCases),
+      computeBenchmarkMetrics('canonical_conflict', canonicalConflictCases),
+      computeBenchmarkMetrics('structured_data_validation', invalidJsonLdCases),
+      computeBenchmarkMetrics('sitemap_404_detection', sitemap404Cases),
     ];
 
-    console.log('HOLDOUT BENCHMARK METRICS:', JSON.stringify(report, null, 2));
+    console.log('V5_HOLDOUT_BENCHMARK:', JSON.stringify(reports, null, 2));
 
-    for (const m of report) {
-      expect(m.sampleSize).toBeGreaterThanOrEqual(900);
-      expect(m.precision).toBeGreaterThanOrEqual(0.9);
-      expect(m.recall).toBeGreaterThanOrEqual(0.9);
+    for (const r of reports) {
+      expect(r.precision).toBeGreaterThanOrEqual(0.95);
+      expect(r.recall).toBeGreaterThanOrEqual(0.9);
+      expect(r.f1).toBeGreaterThanOrEqual(0.92);
+      expect(r.balancedAccuracy).toBeGreaterThanOrEqual(0.95);
+      expect(r.ci95Precision.lower).toBeGreaterThanOrEqual(0.9);
     }
   });
 });

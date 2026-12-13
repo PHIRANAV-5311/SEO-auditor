@@ -1,15 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import {
+  classifyResourceType,
+  classifyTelemetryPageType,
   CURRENT_RUBRIC,
   DEFAULT_AUDIT_CONFIG,
+  getCrawlerIdentity,
   isUrlInScope,
   normalizeUrlPreserveParams,
+  validateCrawlInvariants,
   type AuditConfig,
   type AuditProgressEvent,
   type AuditStatus,
   type CrawlCoverageSummary,
+  type CrawlerTelemetryEvent,
+  type DetailedCrawlMetrics,
   type DiscoverySource,
   type NormalizedFinding,
+  type ResourceType,
 } from '@seo-auditor/shared';
 import {
   auditEvents,
@@ -38,6 +45,7 @@ import {
   type AppDatabase,
 } from '@seo-auditor/database';
 import {
+  classifyVerificationStatus,
   decodeSitemapBuffer,
   evaluateCrawlerRegistryAccess,
   evaluateRobotsUrl,
@@ -46,6 +54,7 @@ import {
   parseRobotsTxt,
   parseSitemapXml,
   safeHttpFetch,
+  verifyDestinationHeadFirst,
   type ParsedRobotsTxt,
   type RobotsFetchOutcome,
   type SsrfValidationOptions,
@@ -54,6 +63,7 @@ import { compareRawVsRendered, PlaywrightRenderer } from '@seo-auditor/renderer'
 import {
   analyzeOnPageSeo,
   analyzeTechnicalSeo,
+  isEligibleHtmlRecord,
   isNoindexDirective,
   type CrawledPageRecord,
 } from '@seo-auditor/seo-engine';
@@ -92,8 +102,7 @@ export async function executeAuditPipeline(
 ): Promise<void> {
   const { db, storage } = deps;
   const ssrfOptions = deps.ssrfOptions ?? {};
-  const userAgent =
-    process.env.CRAWLER_USER_AGENT ?? 'SEONEXABot/1.0 (+https://seonexa.example.com/crawler)';
+  const userAgent = getCrawlerIdentity().userAgent;
 
   const [auditRow] = await db.select().from(audits).where(eq(audits.id, auditId));
   if (!auditRow) {
@@ -109,6 +118,7 @@ export async function executeAuditPipeline(
     stage: AuditStatus,
     message: string,
     metrics?: AuditProgressEvent['metrics'],
+    telemetry?: CrawlerTelemetryEvent,
   ) => {
     await db
       .update(audits)
@@ -117,12 +127,20 @@ export async function executeAuditPipeline(
 
     const eventId = randomUUID();
     const now = new Date();
+    const persistedMetrics =
+      metrics || telemetry
+        ? ({
+            ...(metrics ?? {}),
+            ...(telemetry ? { telemetry } : {}),
+          } as Record<string, unknown>)
+        : null;
+
     await db.insert(auditEvents).values({
       id: eventId,
       auditId,
       stage,
       message,
-      metricsJson: metrics ?? null,
+      metricsJson: persistedMetrics,
       createdAt: now,
     });
 
@@ -133,6 +151,7 @@ export async function executeAuditPipeline(
         stage,
         message,
         metrics,
+        telemetry,
         timestamp: now.toISOString(),
       });
     }
@@ -149,7 +168,12 @@ export async function executeAuditPipeline(
   try {
     await db
       .update(audits)
-      .set({ startedAt: new Date(), status: 'initializing', currentStage: 'initializing' })
+      .set({
+        startedAt: new Date(),
+        status: 'initializing',
+        currentStage: 'initializing',
+        rubricVersion: CURRENT_RUBRIC.version,
+      })
       .where(eq(audits.id, auditId));
 
     await db
@@ -157,7 +181,24 @@ export async function executeAuditPipeline(
       .values({ auditId, status: 'running' })
       .onConflictDoNothing();
 
-    await emitProgress('initializing', `Initializing audit for ${auditRow.targetUrl}`);
+    const seedNormalized = normalizeUrlPreserveParams(auditRow.targetUrl);
+    const seedOrigin = seedNormalized.origin;
+    await emitProgress(
+      'initializing',
+      `Initializing audit for ${auditRow.targetUrl}`,
+      undefined,
+      {
+        eventType: 'crawl_started',
+        auditId,
+        sourceUrl: seedNormalized.normalizedUrl,
+        destinationUrl: seedNormalized.normalizedUrl,
+        timestamp: new Date().toISOString(),
+        crawlDepth: 0,
+        discoveryMethod: 'seed',
+        isInternal: true,
+        pageType: 'homepage',
+      },
+    );
     await assertNotCancelled();
 
     // Load organization integrations
@@ -178,8 +219,6 @@ export async function executeAuditPipeline(
 
     // STAGE 1: ROBOTS & SITEMAP DISCOVERY
     await emitProgress('discovering', 'Fetching robots.txt and discovering XML sitemaps...');
-    const seedNormalized = normalizeUrlPreserveParams(auditRow.targetUrl);
-    const seedOrigin = seedNormalized.origin;
     const robotsUrl = `${seedOrigin}/robots.txt`;
 
     let parsedRobots: ParsedRobotsTxt | null = null;
@@ -226,11 +265,72 @@ export async function executeAuditPipeline(
     const processedSitemaps = new Set<string>();
     const sitemapUrlsSet = new Set<string>();
     const sitemapErrors: Array<{ sitemapUrl: string; reason: string }> = [];
-    const queue: Array<{ url: string; depth: number; source: DiscoverySource; inSitemap: boolean }> = [
-      { url: seedNormalized.normalizedUrl, depth: 0, source: 'seed', inSitemap: false },
+
+    interface CrawlQueueItem {
+      url: string;
+      depth: number;
+      source: DiscoverySource;
+      inSitemap: boolean;
+      predictedType: ResourceType;
+      parentUrl?: string;
+      anchorText?: string;
+    }
+
+    const htmlQueue: CrawlQueueItem[] = [
+      {
+        url: seedNormalized.normalizedUrl,
+        depth: 0,
+        source: 'seed',
+        inSitemap: false,
+        predictedType: 'HTML_PAGE',
+        parentUrl: seedNormalized.normalizedUrl,
+      },
     ];
-    const seenUrls = new Map<string, { depth: number; source: DiscoverySource; inSitemap: boolean }>();
-    seenUrls.set(seedNormalized.normalizedUrl, { depth: 0, source: 'seed', inSitemap: false });
+    const assetQueue: CrawlQueueItem[] = [];
+    const seenUrls = new Map<
+      string,
+      { depth: number; source: DiscoverySource; inSitemap: boolean; predictedType: ResourceType; parentUrl?: string; anchorText?: string }
+    >();
+    seenUrls.set(seedNormalized.normalizedUrl, {
+      depth: 0,
+      source: 'seed',
+      inSitemap: false,
+      predictedType: 'HTML_PAGE',
+      parentUrl: seedNormalized.normalizedUrl,
+    });
+
+    let outOfScopeUrlsCount = 0;
+    let emailObfuscationLinksCount = 0;
+    let emittedRouteEvents = 0;
+
+    const enqueueDiscoveredUrl = (
+      url: string,
+      depth: number,
+      source: DiscoverySource,
+      inSitemap: boolean,
+      parentUrl?: string,
+      anchorText?: string,
+    ) => {
+      const predictedType = classifyResourceType(url);
+      if (predictedType === 'EMAIL_OBFUSCATION') {
+        emailObfuscationLinksCount++;
+        return;
+      }
+      if (seenUrls.has(url)) {
+        if (inSitemap) seenUrls.get(url)!.inSitemap = true;
+        return;
+      }
+      const isHtmlCandidate = predictedType === 'HTML_PAGE' || predictedType === 'UNKNOWN';
+      if (isHtmlCandidate && htmlQueue.length >= config.maxPages * 2) return;
+      if (!isHtmlCandidate && assetQueue.length >= Math.min(config.maxPages * 2, 1500)) return;
+
+      seenUrls.set(url, { depth, source, inSitemap, predictedType, parentUrl, anchorText });
+      if (isHtmlCandidate) {
+        htmlQueue.push({ url, depth, source, inSitemap, predictedType, parentUrl, anchorText });
+      } else {
+        assetQueue.push({ url, depth, source, inSitemap, predictedType, parentUrl, anchorText });
+      }
+    };
 
     const enqueueSitemapRecursive = async (sitemapUrl: string, depth: number) => {
       if (depth > MAX_SITEMAP_INDEX_DEPTH || processedSitemaps.has(sitemapUrl)) return;
@@ -243,15 +343,15 @@ export async function executeAuditPipeline(
           maxBytes: 25 * 1024 * 1024,
           ssrfOptions,
         });
-        if (res.statusCode < 200 || res.statusCode >= 300) {
+        if (!res.receivedHttpResponse || res.statusCode < 200 || res.statusCode >= 300) {
           await db.insert(sitemapRecords).values({
             auditId,
             sitemapUrl,
             isIndex: false,
-            statusCode: res.statusCode,
+            statusCode: res.receivedHttpResponse ? res.statusCode : 0,
             urlCount: 0,
             errorCount: 1,
-            errorsJson: [`HTTP ${res.statusCode}`],
+            errorsJson: [res.receivedHttpResponse ? `HTTP ${res.statusCode}` : (res.errorMessage ?? 'Network error')],
           });
           return;
         }
@@ -274,7 +374,10 @@ export async function executeAuditPipeline(
         }
 
         for (const entry of parsed.urls) {
-          if (entry.crossHost && config.scopePolicy === 'same_origin') continue;
+          if (entry.crossHost && config.scopePolicy === 'same_origin') {
+            outOfScopeUrlsCount++;
+            continue;
+          }
           sitemapUrlsSet.add(entry.normalizedUrl);
           const scope = isUrlInScope(
             entry.normalizedUrl,
@@ -284,23 +387,17 @@ export async function executeAuditPipeline(
             config.includePatterns,
             config.excludePatterns,
           );
-          if (!scope.allowed) continue;
-
-          if (!seenUrls.has(entry.normalizedUrl)) {
-            seenUrls.set(entry.normalizedUrl, {
-              depth: 1,
-              source: parsed.isIndex ? 'sitemap_index' : 'sitemap_xml',
-              inSitemap: true,
-            });
-            queue.push({
-              url: entry.normalizedUrl,
-              depth: 1,
-              source: parsed.isIndex ? 'sitemap_index' : 'sitemap_xml',
-              inSitemap: true,
-            });
-          } else {
-            seenUrls.get(entry.normalizedUrl)!.inSitemap = true;
+          if (!scope.allowed) {
+            outOfScopeUrlsCount++;
+            continue;
           }
+
+          enqueueDiscoveredUrl(
+            entry.normalizedUrl,
+            1,
+            parsed.isIndex ? 'sitemap_index' : 'sitemap_xml',
+            true,
+          );
         }
       } catch (err) {
         sitemapErrors.push({ sitemapUrl, reason: (err as Error).message });
@@ -316,12 +413,17 @@ export async function executeAuditPipeline(
       totalTarget: config.maxPages,
     });
 
-    // STAGE 2: RAW HTTP CRAWLING (BFS with bounded concurrency)
+    // STAGE 2A: HTML CRAWLING (maxPages counts ONLY eligible HTML pages!)
     const crawledRecords: CrawledPageRecord[] = [];
     const inboundCounts = new Map<string, number>();
+    let fetchAttempts = 0;
     let fetchedCount = 0;
+    let htmlFetchedCount = 0;
+    let eligibleHtml200Count = 0;
+    let indexableHtmlCount = 0;
     let robotsBlockedCount = 0;
     let failedCount = 0;
+    let unverifiedRequestsCount = 0;
     let skippedCount = 0;
     let redirectedCount = 0;
     let sitemapOnlyCount = 0;
@@ -331,8 +433,8 @@ export async function executeAuditPipeline(
     let queueIdx = 0;
     let inFlight = 0;
     const activeBatch = async () => {
-      while (crawledRecords.length + inFlight < config.maxPages) {
-        const item = queueIdx < queue.length ? queue[queueIdx++] : undefined;
+      while (htmlFetchedCount + inFlight < config.maxPages) {
+        const item = queueIdx < htmlQueue.length ? htmlQueue[queueIdx++] : undefined;
         if (!item) {
           if (inFlight > 0) {
             await new Promise((r) => setTimeout(r, 15));
@@ -345,280 +447,459 @@ export async function executeAuditPipeline(
           await assertNotCancelled();
 
           if (item.depth > config.maxDepth) {
-          skippedCount++;
-          await db
-            .insert(discoveredUrls)
-            .values({
-              auditId,
-              originalUrl: item.url,
-              normalizedUrl: item.url,
-              discoverySource: item.source,
-              depth: item.depth,
-              outcome: 'skipped',
-              skipReason: `Exceeded maxDepth (${config.maxDepth})`,
-              inSitemap: item.inSitemap,
-            })
-            .onConflictDoNothing();
-          continue;
-        }
-
-        const robotsEval = evaluateRobotsUrl({
-          parsed: parsedRobots,
-          fetchOutcome: robotsOutcome,
-          url: item.url,
-          userAgent,
-          mode: 'rep',
-        });
-
-        if (robotsEval.allowed === false) {
-          robotsBlockedCount++;
-          await db
-            .insert(discoveredUrls)
-            .values({
-              auditId,
-              originalUrl: item.url,
-              normalizedUrl: item.url,
-              discoverySource: item.source,
-              depth: item.depth,
-              outcome: 'robots_blocked',
-              skipReason: robotsEval.matchedRule ?? 'Disallowed by robots.txt',
-              inSitemap: item.inSitemap,
-            })
-            .onConflictDoNothing();
-
-          crawledRecords.push({
-            url: item.url,
-            finalUrl: item.url,
-            statusCode: 0,
-            contentType: '',
-            headers: {},
-            responseTimeMs: 0,
-            responseBytes: 0,
-            depth: item.depth,
-            inSitemap: item.inSitemap,
-            robotsBlocked: true,
-            robotsMatchedRule: robotsEval.matchedRule,
-            redirectChain: [],
-            hasRedirectLoop: false,
-            rawExtracted: null,
-            renderedExtracted: null,
-            renderSuccess: false,
-            consoleErrors: [],
-            failedResources: [],
-            rawVsRenderedDiff: null,
-          });
-          continue;
-        }
-
-        try {
-          const res = await safeHttpFetch(item.url, {
-            userAgent,
-            timeoutMs: config.requestTimeoutMs,
-            ssrfOptions,
-          });
-          fetchedCount++;
-          if (res.redirectChain.length > 0) {
-            redirectedCount++;
-            await db.insert(redirectChains).values({
-              auditId,
-              startUrl: item.url,
-              finalUrl: res.finalUrl,
-              hopCount: res.redirectChain.length,
-              hasLoop: res.hasRedirectLoop,
-              hopsJson: res.redirectChain,
-            });
+            skippedCount++;
+            await db
+              .insert(discoveredUrls)
+              .values({
+                auditId,
+                originalUrl: item.url,
+                normalizedUrl: item.url,
+                discoverySource: item.source,
+                depth: item.depth,
+                outcome: 'skipped',
+                skipReason: `Exceeded maxDepth (${config.maxDepth})`,
+                inSitemap: item.inSitemap,
+              })
+              .onConflictDoNothing();
+            continue;
           }
 
-          const isHtml = /text\/html|application\/xhtml\+xml/i.test(res.contentType);
-          const rawExtracted = isHtml && res.bodyText ? extractHtmlData(res.bodyText, res.finalUrl) : null;
+          const robotsEval = evaluateRobotsUrl({
+            parsed: parsedRobots,
+            fetchOutcome: robotsOutcome,
+            url: item.url,
+            userAgent,
+            mode: 'rep',
+          });
 
-          // Persist discovered URL
-          const [discRow] = await db
-            .insert(discoveredUrls)
-            .values({
-              auditId,
-              originalUrl: item.url,
-              normalizedUrl: item.url,
-              discoverySource: item.source,
-              depth: item.depth,
-              outcome: res.redirectChain.length > 0 ? 'redirected' : 'fetched',
-              inSitemap: item.inSitemap,
-            })
-            .onConflictDoNothing()
-            .returning({ id: discoveredUrls.id });
+          if (robotsEval.allowed === false) {
+            robotsBlockedCount++;
+            await db
+              .insert(discoveredUrls)
+              .values({
+                auditId,
+                originalUrl: item.url,
+                normalizedUrl: item.url,
+                discoverySource: item.source,
+                depth: item.depth,
+                outcome: 'robots_blocked',
+                skipReason: robotsEval.matchedRule ?? 'Disallowed by robots.txt',
+                inSitemap: item.inSitemap,
+              })
+              .onConflictDoNothing();
 
-          if (item.source === 'sitemap_xml' || item.source === 'sitemap_index') sitemapOnlyCount++;
-          if (item.source === 'internal_html_link') internalLinkCount++;
-
-          const xRobots = res.headers['x-robots-tag'] ?? null;
-          const isIndexable =
-            res.statusCode === 200 && !isNoindexDirective(rawExtracted?.metaRobots ?? null, xRobots);
-
-          const [pageRow] = await db
-            .insert(crawledPages)
-            .values({
-              auditId,
-              discoveredUrlId: discRow?.id ?? null,
+            crawledRecords.push({
               url: item.url,
+              finalUrl: item.url,
+              httpMethod: 'GET',
+              statusCode: 0,
+              statusSource: 'UNKNOWN_RESPONSE_SOURCE',
+              receivedHttpResponse: false,
+              resourceType: item.predictedType,
+              contentType: '',
+              headers: {},
+              responseTimeMs: 0,
+              responseBytes: 0,
+              depth: item.depth,
+              inSitemap: item.inSitemap,
+              robotsBlocked: true,
+              robotsMatchedRule: robotsEval.matchedRule,
+              redirectChain: [],
+              hasRedirectLoop: false,
+              rawExtracted: null,
+              renderedExtracted: null,
+              renderSuccess: false,
+              consoleErrors: [],
+              failedResources: [],
+              rawVsRenderedDiff: null,
+            });
+            continue;
+          }
+
+          fetchAttempts++;
+          try {
+            const res = await safeHttpFetch(item.url, {
+              userAgent,
+              timeoutMs: config.requestTimeoutMs,
+              skipBodyOnNonText: true,
+              ssrfOptions,
+            });
+
+            if (!res.receivedHttpResponse) {
+              failedCount++;
+              unverifiedRequestsCount++;
+              await db
+                .insert(discoveredUrls)
+                .values({
+                  auditId,
+                  originalUrl: item.url,
+                  normalizedUrl: item.url,
+                  discoverySource: item.source,
+                  depth: item.depth,
+                  outcome: 'failed',
+                  skipReason: `${res.statusSource}: ${res.errorMessage ?? res.networkErrorCode ?? 'transport failure'}`,
+                  inSitemap: item.inSitemap,
+                })
+                .onConflictDoNothing();
+
+              crawledRecords.push({
+                url: item.url,
+                finalUrl: res.finalUrl,
+                httpMethod: res.httpMethod,
+                statusCode: 0,
+                statusSource: res.statusSource,
+                receivedHttpResponse: false,
+                networkErrorCode: res.networkErrorCode,
+                errorMessage: res.errorMessage,
+                resourceType: item.predictedType,
+                verificationStatus: 'NETWORK_UNVERIFIED',
+                contentType: res.contentType,
+                headers: res.headers,
+                responseTimeMs: res.responseTimeMs,
+                responseBytes: 0,
+                depth: item.depth,
+                inSitemap: item.inSitemap,
+                robotsBlocked: false,
+                redirectChain: res.redirectChain,
+                hasRedirectLoop: res.hasRedirectLoop,
+                rawExtracted: null,
+                renderedExtracted: null,
+                renderSuccess: false,
+                consoleErrors: [],
+                failedResources: [],
+                rawVsRenderedDiff: null,
+              });
+              continue;
+            }
+
+            fetchedCount++;
+            const actualType = classifyResourceType(res.finalUrl, res.contentType);
+            const isHtml = actualType === 'HTML_PAGE';
+            if (isHtml) {
+              htmlFetchedCount++;
+              if (res.statusCode === 200) eligibleHtml200Count++;
+            }
+
+            if (res.redirectChain.length > 0) {
+              redirectedCount++;
+              await db.insert(redirectChains).values({
+                auditId,
+                startUrl: item.url,
+                finalUrl: res.finalUrl,
+                hopCount: res.redirectChain.length,
+                hasLoop: res.hasRedirectLoop,
+                hopsJson: res.redirectChain,
+              });
+            }
+
+            const rawExtracted = isHtml && res.bodyText ? extractHtmlData(res.bodyText, res.finalUrl) : null;
+
+            const [discRow] = await db
+              .insert(discoveredUrls)
+              .values({
+                auditId,
+                originalUrl: item.url,
+                normalizedUrl: item.url,
+                discoverySource: item.source,
+                depth: item.depth,
+                outcome: res.redirectChain.length > 0 ? 'redirected' : 'fetched',
+                inSitemap: item.inSitemap,
+              })
+              .onConflictDoNothing()
+              .returning({ id: discoveredUrls.id });
+
+            if (item.source === 'sitemap_xml' || item.source === 'sitemap_index') sitemapOnlyCount++;
+            if (item.source === 'internal_html_link') internalLinkCount++;
+
+            const xRobots = res.headers['x-robots-tag'] ?? null;
+            const isIndexable =
+              isHtml && res.statusCode === 200 && !isNoindexDirective(rawExtracted?.metaRobots ?? null, xRobots);
+            if (isIndexable) indexableHtmlCount++;
+
+            const [pageRow] = await db
+              .insert(crawledPages)
+              .values({
+                auditId,
+                discoveredUrlId: discRow?.id ?? null,
+                url: item.url,
+                finalUrl: res.finalUrl,
+                statusCode: res.statusCode,
+                contentType: res.contentType,
+                responseTimeMs: res.responseTimeMs,
+                responseBytes: res.byteSize,
+                title: rawExtracted?.title ?? null,
+                metaDescription: rawExtracted?.metaDescription ?? null,
+                canonicalUrl: rawExtracted?.canonicalUrl ?? null,
+                metaRobots: rawExtracted?.metaRobots ?? null,
+                xRobotsTag: xRobots,
+                h1Text: rawExtracted?.h1Texts[0] ?? null,
+                wordCount: rawExtracted?.wordCount ?? 0,
+                isIndexable,
+                extractedDataJson: (rawExtracted as unknown as Record<string, unknown>) ?? null,
+              })
+              .onConflictDoNothing()
+              .returning({ id: crawledPages.id });
+
+            await db.insert(httpResponses).values({
+              auditId,
+              crawledPageId: pageRow?.id ?? null,
+              requestUrl: item.url,
               finalUrl: res.finalUrl,
               statusCode: res.statusCode,
-              contentType: res.contentType,
+              headersJson: res.headers,
               responseTimeMs: res.responseTimeMs,
-              responseBytes: res.byteSize,
-              title: rawExtracted?.title ?? null,
-              metaDescription: rawExtracted?.metaDescription ?? null,
-              canonicalUrl: rawExtracted?.canonicalUrl ?? null,
-              metaRobots: rawExtracted?.metaRobots ?? null,
-              xRobotsTag: xRobots,
-              h1Text: rawExtracted?.h1Texts[0] ?? null,
-              wordCount: rawExtracted?.wordCount ?? 0,
-              isIndexable,
-              extractedDataJson: (rawExtracted as unknown as Record<string, unknown>) ?? null,
-            })
-            .onConflictDoNothing()
-            .returning({ id: crawledPages.id });
-
-          await db.insert(httpResponses).values({
-            auditId,
-            crawledPageId: pageRow?.id ?? null,
-            requestUrl: item.url,
-            finalUrl: res.finalUrl,
-            statusCode: res.statusCode,
-            headersJson: res.headers,
-            responseTimeMs: res.responseTimeMs,
-            contentLengthBytes: res.byteSize,
-          });
-
-          let rawSnapshotKey: string | undefined;
-          if (isHtml && res.bodyBuffer.byteLength > 0 && pageRow?.id) {
-            const snapKey = `audits/${auditId}/raw/${pageRow.id}.html`;
-            const stored = await storage.putObject(snapKey, res.bodyBuffer, 'text/html; charset=utf-8');
-            rawSnapshotKey = stored.key;
-            await db.insert(pageSnapshots).values({
-              auditId,
-              crawledPageId: pageRow.id,
-              storageKey: stored.key,
-              sha256: stored.sha256,
-              byteSize: stored.byteSize,
+              contentLengthBytes: res.byteSize,
             });
-          }
 
-          // Enqueue internal links discovered in raw HTML
-          if (rawExtracted) {
-            for (const link of rawExtracted.links) {
-              if (!link.isInternal || !link.resolvedUrl) continue;
-              inboundCounts.set(link.resolvedUrl, (inboundCounts.get(link.resolvedUrl) ?? 0) + 1);
-              const scope = isUrlInScope(
-                link.resolvedUrl,
-                seedOrigin,
-                config.scopePolicy,
-                config.approvedSubdomains,
-                config.includePatterns,
-                config.excludePatterns,
-              );
-              if (!scope.allowed) continue;
-              if (!seenUrls.has(link.resolvedUrl) && seenUrls.size < config.maxPages * 2) {
-                seenUrls.set(link.resolvedUrl, {
-                  depth: item.depth + 1,
-                  source: 'internal_html_link',
-                  inSitemap: sitemapUrlsSet.has(link.resolvedUrl),
-                });
-                queue.push({
-                  url: link.resolvedUrl,
-                  depth: item.depth + 1,
-                  source: 'internal_html_link',
-                  inSitemap: sitemapUrlsSet.has(link.resolvedUrl),
-                });
+            let rawSnapshotKey: string | undefined;
+            if (isHtml && res.bodyBuffer.byteLength > 0 && pageRow?.id) {
+              const snapKey = `audits/${auditId}/raw/${pageRow.id}.html`;
+              const stored = await storage.putObject(snapKey, res.bodyBuffer, 'text/html; charset=utf-8');
+              rawSnapshotKey = stored.key;
+              await db.insert(pageSnapshots).values({
+                auditId,
+                crawledPageId: pageRow.id,
+                storageKey: stored.key,
+                sha256: stored.sha256,
+                byteSize: stored.byteSize,
+              });
+            }
+
+            // Enqueue internal HTTP links (skipping email obfuscation & out-of-scope URLs)
+            if (rawExtracted) {
+              for (const link of rawExtracted.links) {
+                if (link.isCloudflareEmailProtection || link.linkType === 'email_obfuscation') {
+                  emailObfuscationLinksCount++;
+                  continue;
+                }
+                if (link.linkType !== 'internal_http' || !link.resolvedUrl) continue;
+                inboundCounts.set(link.resolvedUrl, (inboundCounts.get(link.resolvedUrl) ?? 0) + 1);
+                const scope = isUrlInScope(
+                  link.resolvedUrl,
+                  seedOrigin,
+                  config.scopePolicy,
+                  config.approvedSubdomains,
+                  config.includePatterns,
+                  config.excludePatterns,
+                );
+                if (!scope.allowed) {
+                  outOfScopeUrlsCount++;
+                  continue;
+                }
+                enqueueDiscoveredUrl(
+                  link.resolvedUrl,
+                  item.depth + 1,
+                  'internal_html_link',
+                  sitemapUrlsSet.has(link.resolvedUrl),
+                  item.url,
+                  link.anchorText,
+                );
               }
             }
-          }
 
-          crawledRecords.push({
-            url: item.url,
-            finalUrl: res.finalUrl,
-            statusCode: res.statusCode,
-            contentType: res.contentType,
-            headers: res.headers,
-            responseTimeMs: res.responseTimeMs,
-            responseBytes: res.byteSize,
-            depth: item.depth,
-            inSitemap: item.inSitemap,
-            robotsBlocked: false,
-            redirectChain: res.redirectChain,
-            hasRedirectLoop: res.hasRedirectLoop,
-            rawExtracted,
-            renderedExtracted: null,
-            renderSuccess: false,
-            consoleErrors: [],
-            failedResources: [],
-            rawVsRenderedDiff: null,
-            rawSnapshotKey,
-          });
-
-          if (fetchedCount % 5 === 0 || fetchedCount === 1) {
-            await emitProgress(
-              'crawling',
-              `${fetchedCount} of ${Math.min(seenUrls.size, config.maxPages)} pages fetched`,
-              {
-                discovered: seenUrls.size,
-                fetched: fetchedCount,
-                failed: failedCount,
-                blocked: robotsBlockedCount,
-                totalTarget: Math.min(seenUrls.size, config.maxPages),
-              },
-            );
-          }
-        } catch (err) {
-          failedCount++;
-          await db
-            .insert(discoveredUrls)
-            .values({
-              auditId,
-              originalUrl: item.url,
-              normalizedUrl: item.url,
-              discoverySource: item.source,
+            crawledRecords.push({
+              url: item.url,
+              finalUrl: res.finalUrl,
+              httpMethod: res.httpMethod,
+              statusCode: res.statusCode,
+              statusSource: res.statusSource,
+              receivedHttpResponse: res.receivedHttpResponse,
+              proxyInfo: res.proxyInfo,
+              resourceType: actualType,
+              verificationStatus: classifyVerificationStatus(res),
+              contentType: res.contentType,
+              headers: res.headers,
+              responseTimeMs: res.responseTimeMs,
+              responseBytes: res.byteSize,
               depth: item.depth,
-              outcome: 'failed',
-              skipReason: (err as Error).message,
               inSitemap: item.inSitemap,
-            })
-            .onConflictDoNothing();
+              robotsBlocked: false,
+              redirectChain: res.redirectChain,
+              hasRedirectLoop: res.hasRedirectLoop,
+              rawExtracted,
+              renderedExtracted: null,
+              renderSuccess: false,
+              consoleErrors: [],
+              failedResources: [],
+              rawVsRenderedDiff: null,
+              rawSnapshotKey,
+            });
 
-          crawledRecords.push({
-            url: item.url,
-            finalUrl: item.url,
-            statusCode: 599,
-            contentType: '',
-            headers: {},
-            responseTimeMs: 0,
-            responseBytes: 0,
-            depth: item.depth,
-            inSitemap: item.inSitemap,
-            robotsBlocked: false,
-            redirectChain: [],
-            hasRedirectLoop: false,
-            rawExtracted: null,
-            renderedExtracted: null,
-            renderSuccess: false,
-            renderError: (err as Error).message,
-            consoleErrors: [],
-            failedResources: [],
-            rawVsRenderedDiff: null,
-          });
-        }
+            if (htmlFetchedCount % 5 === 0 || htmlFetchedCount === 1 || res.redirectChain.length > 0 || res.statusCode >= 400) {
+              const shouldEmitTelemetry = emittedRouteEvents < 180;
+              if (shouldEmitTelemetry) emittedRouteEvents++;
+              const routeEventType =
+                res.statusCode >= 400
+                  ? 'crawl_error'
+                  : res.redirectChain.length > 0
+                    ? 'redirect_detected'
+                    : 'url_response_received';
+              await emitProgress(
+                'crawling',
+                `${htmlFetchedCount} of ${Math.min(htmlQueue.length, config.maxPages)} HTML pages fetched (${fetchedCount} total URLs)`,
+                {
+                  discovered: seenUrls.size,
+                  fetched: fetchedCount,
+                  htmlFetched: htmlFetchedCount,
+                  failed: failedCount,
+                  blocked: robotsBlockedCount,
+                  totalTarget: Math.min(htmlQueue.length, config.maxPages),
+                },
+                shouldEmitTelemetry
+                  ? {
+                      eventType: routeEventType,
+                      auditId,
+                      urlId: discRow?.id,
+                      sourceUrl: item.parentUrl ?? seedNormalized.normalizedUrl,
+                      destinationUrl: item.url,
+                      timestamp: new Date().toISOString(),
+                      httpStatus: res.statusCode,
+                      responseDurationMs: res.responseTimeMs,
+                      crawlDepth: item.depth,
+                      discoveryMethod: item.source,
+                      redirectDestination: res.redirectChain.length > 0 ? res.finalUrl : null,
+                      referrerUrl: item.parentUrl ?? null,
+                      anchorText: item.anchorText ?? null,
+                      isInternal: true,
+                      attemptNumber: 1,
+                      pageType: classifyTelemetryPageType({
+                        url: item.url,
+                        seedOrigin,
+                        statusCode: res.statusCode,
+                        hasRedirect: res.redirectChain.length > 0,
+                        processed: true,
+                        depth: item.depth,
+                      }),
+                      title: rawExtracted?.title ?? null,
+                    }
+                  : undefined,
+              );
+            }
+          } catch (err) {
+            failedCount++;
+            unverifiedRequestsCount++;
+            await db
+              .insert(discoveredUrls)
+              .values({
+                auditId,
+                originalUrl: item.url,
+                normalizedUrl: item.url,
+                discoverySource: item.source,
+                depth: item.depth,
+                outcome: 'failed',
+                skipReason: (err as Error).message,
+                inSitemap: item.inSitemap,
+              })
+              .onConflictDoNothing();
+
+            crawledRecords.push({
+              url: item.url,
+              finalUrl: item.url,
+              httpMethod: 'GET',
+              statusCode: 0,
+              statusSource: 'CLIENT_SYNTHETIC_ERROR',
+              receivedHttpResponse: false,
+              errorMessage: (err as Error).message,
+              resourceType: item.predictedType,
+              verificationStatus: 'NETWORK_UNVERIFIED',
+              contentType: '',
+              headers: {},
+              responseTimeMs: 0,
+              responseBytes: 0,
+              depth: item.depth,
+              inSitemap: item.inSitemap,
+              robotsBlocked: false,
+              redirectChain: [],
+              hasRedirectLoop: false,
+              rawExtracted: null,
+              renderedExtracted: null,
+              renderSuccess: false,
+              renderError: (err as Error).message,
+              consoleErrors: [],
+              failedResources: [],
+              rawVsRenderedDiff: null,
+            });
+          }
         } finally {
           inFlight--;
         }
       }
     };
 
-    const workers = Array.from({ length: Math.min(config.concurrency, 6) }, () => activeBatch());
+    const workers = Array.from({ length: Math.min(config.concurrency, 12) }, () => activeBatch());
     await Promise.all(workers);
 
-    // STAGE 3: PLAYWRIGHT JAVASCRIPT RENDERING & COMPARISON
+    // STAGE 2B: LINKED DOCUMENTS & ASSETS HEAD-FIRST VERIFICATION (does not consume HTML maxPages!)
+    let checkedDocumentsCount = 0;
+    let checkedAssetsCount = 0;
+    const maxAssetsToCheck = Math.min(assetQueue.length, 300);
+    let assetIdx = 0;
+    const assetWorker = async () => {
+      while (assetIdx < maxAssetsToCheck) {
+        const idx = assetIdx++;
+        const item = assetQueue[idx];
+        if (!item) break;
+        await assertNotCancelled();
+        fetchAttempts++;
+        try {
+          const { fetchResult, verificationStatus } = await verifyDestinationHeadFirst(item.url, {
+            userAgent,
+            timeoutMs: Math.min(config.requestTimeoutMs, 10000),
+            ssrfOptions,
+          });
+          if (fetchResult.receivedHttpResponse) fetchedCount++;
+          else {
+            failedCount++;
+            unverifiedRequestsCount++;
+          }
+
+          const finalType = classifyResourceType(fetchResult.finalUrl, fetchResult.contentType);
+          if (finalType === 'PDF_DOCUMENT' || finalType === 'OFFICE_DOCUMENT') checkedDocumentsCount++;
+          else checkedAssetsCount++;
+
+          crawledRecords.push({
+            url: item.url,
+            finalUrl: fetchResult.finalUrl,
+            httpMethod: fetchResult.httpMethod,
+            statusCode: fetchResult.statusCode,
+            statusSource: fetchResult.statusSource,
+            receivedHttpResponse: fetchResult.receivedHttpResponse,
+            networkErrorCode: fetchResult.networkErrorCode,
+            errorMessage: fetchResult.errorMessage,
+            proxyInfo: fetchResult.proxyInfo,
+            resourceType: finalType,
+            verificationStatus,
+            contentType: fetchResult.contentType,
+            headers: fetchResult.headers,
+            responseTimeMs: fetchResult.responseTimeMs,
+            responseBytes: fetchResult.byteSize,
+            depth: item.depth,
+            inSitemap: item.inSitemap,
+            robotsBlocked: false,
+            redirectChain: fetchResult.redirectChain,
+            hasRedirectLoop: fetchResult.hasRedirectLoop,
+            rawExtracted: null,
+            renderedExtracted: null,
+            renderSuccess: false,
+            consoleErrors: [],
+            failedResources: [],
+            rawVsRenderedDiff: null,
+          });
+        } catch {
+          failedCount++;
+          unverifiedRequestsCount++;
+        }
+      }
+    };
+    if (maxAssetsToCheck > 0) {
+      await Promise.all(Array.from({ length: Math.min(config.concurrency, 8) }, () => assetWorker()));
+    }
+
+    // STAGE 3: PLAYWRIGHT JAVASCRIPT RENDERING & COMPARISON (eligible HTML 200 pages only)
     let renderedCount = 0;
+    let renderFailedCount = 0;
     const renderTargets = crawledRecords.filter(
-      (p) => p.statusCode === 200 && !p.robotsBlocked && p.rawExtracted !== null,
+      (p) => isEligibleHtmlRecord(p) && p.statusCode === 200 && !p.robotsBlocked && p.rawExtracted !== null,
     );
     const maxRender = Math.min(renderTargets.length, config.maxRenderPages ?? deps.maxRenderPages ?? 15);
 
@@ -659,6 +940,7 @@ export async function executeAuditPipeline(
                   depth: pageRec.depth + 1,
                   source: 'js_rendered_link',
                   inSitemap: sitemapUrlsSet.has(jsLink),
+                  predictedType: classifyResourceType(jsLink),
                 });
               }
             }
@@ -707,24 +989,92 @@ export async function executeAuditPipeline(
                 })
                 .where(eq(crawledPages.id, dbPage.id));
             }
+          } else {
+            renderFailedCount++;
           }
         } catch (err) {
+          renderFailedCount++;
           pageRec.renderSuccess = false;
           pageRec.renderError = (err as Error).message;
         }
 
-        await emitProgress('rendering', `${i + 1} of ${maxRender} pages rendered`, {
+        await emitProgress('rendering', `${i + 1} of ${maxRender} HTML pages rendered`, {
           discovered: seenUrls.size,
           fetched: fetchedCount,
+          htmlFetched: htmlFetchedCount,
           rendered: renderedCount,
           totalTarget: maxRender,
         });
       }
     }
 
-    // Coverage metrics
     const totalDiscovered = seenUrls.size;
     const unreachedRemaining = Math.max(0, totalDiscovered - (fetchedCount + robotsBlockedCount + failedCount + skippedCount));
+
+    // STAGE 4: RUN AUDIT ENGINES
+    await emitProgress('analyzing', 'Running Technical SEO, On-Page, Performance, AEO, and Off-Page engines...');
+    await assertNotCancelled();
+
+    const techReport = analyzeTechnicalSeo({
+      seedOrigin,
+      robotsFetchOutcome: robotsOutcome,
+      robotsStatusCode,
+      sitemapCount: processedSitemaps.size,
+      sitemapErrors,
+      sitemapUrls: sitemapUrlsSet,
+      pages: crawledRecords,
+    });
+    const onPageReport = analyzeOnPageSeo(crawledRecords);
+
+    const discoveredDocs = assetQueue.filter(
+      (a) => a.predictedType === 'PDF_DOCUMENT' || a.predictedType === 'OFFICE_DOCUMENT',
+    ).length;
+    const discoveredAssetsOnly = assetQueue.length - discoveredDocs;
+
+    const detailedMetrics: DetailedCrawlMetrics = {
+      discovery: {
+        discoveredUniqueUrls: totalDiscovered,
+        inScopeUrls: totalDiscovered,
+        outOfScopeUrls: outOfScopeUrlsCount,
+        normalizedUrls: totalDiscovered,
+      },
+      fetching: {
+        fetchAttempts,
+        uniqueUrlsFetched: fetchedCount,
+        successfulHttpResponses: fetchedCount,
+        failedRequests: failedCount,
+        redirects: redirectedCount,
+        unverifiedRequests: unverifiedRequestsCount,
+      },
+      htmlAnalysis: {
+        fetchedHtmlResponses: htmlFetchedCount,
+        eligibleHtml200Pages: eligibleHtml200Count,
+        indexableHtmlPages: indexableHtmlCount,
+        analyzedHtmlPages: onPageReport.summary.pagesAnalyzed,
+        skippedHtmlPages: Math.max(0, eligibleHtml200Count - onPageReport.summary.pagesAnalyzed),
+      },
+      rendering: {
+        eligibleRenderingCandidates: renderTargets.length,
+        renderingAttempts: config.enableRendering ? maxRender : 0,
+        successfulRenders: renderedCount,
+        failedRenders: renderFailedCount,
+        renderingCapExcludedPages: Math.max(0, renderTargets.length - (config.enableRendering ? maxRender : 0)),
+        renderingCoveragePercentage:
+          renderTargets.length > 0 ? Math.round((renderedCount / renderTargets.length) * 1000) / 10 : 0,
+      },
+      documentsAndAssets: {
+        discoveredDocuments: discoveredDocs,
+        checkedDocuments: checkedDocumentsCount,
+        discoveredAssets: discoveredAssetsOnly,
+        checkedAssets: checkedAssetsCount,
+        emailObfuscationLinks: emailObfuscationLinksCount,
+      },
+      invariantsPassed: true,
+      invariantViolations: [],
+    };
+    detailedMetrics.invariantViolations = validateCrawlInvariants(detailedMetrics);
+    detailedMetrics.invariantsPassed = detailedMetrics.invariantViolations.length === 0;
+
     const coverageSummary: CrawlCoverageSummary = {
       totalDiscovered,
       fetchedCount,
@@ -734,12 +1084,15 @@ export async function executeAuditPipeline(
       skippedCount: skippedCount + unreachedRemaining,
       redirectedCount,
       coveragePercentage:
-        totalDiscovered > 0 ? Math.round(((fetchedCount + robotsBlockedCount) / totalDiscovered) * 1000) / 10 : 0,
-      isPartial: unreachedRemaining > 0 || skippedCount > 0 || fetchedCount >= config.maxPages,
+        htmlQueue.length > 0
+          ? Math.round((htmlFetchedCount / htmlQueue.length) * 1000) / 10
+          : 0,
+      isPartial: unreachedRemaining > 0 || skippedCount > 0 || htmlFetchedCount >= config.maxPages,
       sitemapOnlyCount,
       internalLinkCount,
       jsDiscoveredCount,
-      unlinkedOrUnlistedCandidatesCount: 0,
+      unlinkedOrUnlistedCandidatesCount: techReport.summary.unlinkedSitemapUrls.length,
+      detailed: detailedMetrics,
     };
 
     await db
@@ -757,23 +1110,6 @@ export async function executeAuditPipeline(
         completedAt: new Date(),
       })
       .where(eq(crawlSessions.auditId, auditId));
-
-    // STAGE 4: RUN AUDIT ENGINES
-    await emitProgress('analyzing', 'Running Technical SEO, On-Page, Performance, AEO, and Off-Page engines...');
-    await assertNotCancelled();
-
-    const techReport = analyzeTechnicalSeo({
-      seedOrigin,
-      robotsFetchOutcome: robotsOutcome,
-      robotsStatusCode,
-      sitemapCount: processedSitemaps.size,
-      sitemapErrors,
-      sitemapUrls: sitemapUrlsSet,
-      pages: crawledRecords,
-    });
-    coverageSummary.unlinkedOrUnlistedCandidatesCount = techReport.summary.unlinkedSitemapUrls.length;
-
-    const onPageReport = analyzeOnPageSeo(crawledRecords);
 
     const speedReport = await runSpeedAnalysis({
       seedUrl: seedNormalized.normalizedUrl,
@@ -869,7 +1205,21 @@ export async function executeAuditPipeline(
     }
 
     // STAGE 5: DETERMINISTIC SCORING & PROJECTION
-    await emitProgress('scoring', 'Calculating deterministic pillar scores, coverage, and projections...');
+    await emitProgress(
+      'scoring',
+      'Calculating deterministic pillar scores, coverage, and projections...',
+      undefined,
+      {
+        eventType: 'crawl_completed',
+        auditId,
+        sourceUrl: seedNormalized.normalizedUrl,
+        destinationUrl: seedNormalized.normalizedUrl,
+        timestamp: new Date().toISOString(),
+        crawlDepth: 0,
+        discoveryMethod: 'crawl_session',
+        isInternal: true,
+      },
+    );
     const pillarAvailability: PillarAvailabilityMap = {
       technical: { available: fetchedCount > 0, reason: fetchedCount === 0 ? 'No pages fetched.' : undefined },
       onpage: {
@@ -881,7 +1231,8 @@ export async function executeAuditPipeline(
     };
 
     const scoringInput = {
-      totalPagesEvaluated: Math.max(1, crawledRecords.length),
+      totalPagesEvaluated: Math.max(1, htmlFetchedCount || crawledRecords.length),
+      totalDiscoveredPages: Math.max(htmlQueue.length, htmlFetchedCount),
       findings: allFindings,
       pillarAvailability,
       aeoScoreBreakdown: aeoReport.scoreBreakdown,
@@ -1042,15 +1393,28 @@ export async function executeAuditPipeline(
       })
       .where(eq(audits.id, auditId));
 
-    await emitProgress('completed', 'Audit completed with verified evidence and downloadable PDF report.', {
-      discovered: totalDiscovered,
-      fetched: fetchedCount,
-      rendered: renderedCount,
-      failed: failedCount,
-      blocked: robotsBlockedCount,
-      enginesCompleted: 5,
-      totalEngines: 5,
-    });
+    await emitProgress(
+      'completed',
+      'Audit completed with verified evidence and downloadable PDF report.',
+      {
+        discovered: totalDiscovered,
+        fetched: fetchedCount,
+        rendered: renderedCount,
+        failed: failedCount,
+        blocked: robotsBlockedCount,
+        enginesCompleted: 5,
+        totalEngines: 5,
+      },
+      {
+        eventType: 'audit_score_calculated',
+        auditId,
+        sourceUrl: seedNormalized.normalizedUrl,
+        destinationUrl: seedNormalized.normalizedUrl,
+        timestamp: new Date().toISOString(),
+        isInternal: true,
+        overallScore: scores.seoHealthScore,
+      },
+    );
   } catch (err) {
     if (err instanceof AuditCancelledError) {
       await emitProgress('cancelled', 'Audit cancelled.');

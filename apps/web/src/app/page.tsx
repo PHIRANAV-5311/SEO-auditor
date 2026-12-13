@@ -117,9 +117,9 @@ export default function LandingPage() {
 
       <section className="mx-auto max-w-5xl px-4 pt-16 pb-20 sm:px-6 sm:pt-24">
         <motion.div
-          initial={{ opacity: 0, y: 16 }}
+          initial={{ opacity: 1, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45 }}
+          transition={{ duration: 0.25 }}
           className="text-center"
         >
           <div className="inline-flex items-center gap-2 rounded-full border border-[#00F0FF]/30 bg-[#00F0FF]/10 px-3.5 py-1 text-xs font-medium text-[#00F0FF]">
@@ -138,9 +138,9 @@ export default function LandingPage() {
 
         <motion.form
           onSubmit={handleSubmit}
-          initial={{ opacity: 0, y: 16 }}
+          initial={{ opacity: 1, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, delay: 0.08 }}
+          transition={{ duration: 0.25 }}
           className="mx-auto mt-10 max-w-3xl"
         >
           <div className="glass-card rounded-2xl p-2.5 sm:p-3">

@@ -11,10 +11,15 @@ export const metadata: Metadata = {
     'Analyze technical SEO, website performance, content quality, and AI search readiness in one complete audit.',
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('seonexa-theme');var m=t==='light'?'light':'dark';var d=document.documentElement;d.classList.remove('dark','light');d.classList.add(m);d.style.colorScheme=m;}catch(e){}})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
-      <body className="min-h-screen bg-[#0A0A0A] text-slate-100 antialiased selection:bg-[#00F0FF]/20 selection:text-[#00F0FF]">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
+      <body className="min-h-screen antialiased selection:bg-[#00E6FF]/20 selection:text-[#00E6FF]">
         <Providers>
           <div className="grid-backdrop min-h-screen flex flex-col">
             <Navbar />

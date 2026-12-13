@@ -10,11 +10,13 @@ import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import {
   auditConfigSchema,
+  classifyTelemetryPageType,
   CRAWLER_REGISTRY,
   createAuditRequestSchema,
   CURRENT_RUBRIC,
   DEFAULT_AUDIT_CONFIG,
   forgotPasswordRequestSchema,
+  formatTelemetryUrlLabel,
   loginRequestSchema,
   normalizeUrlPreserveParams,
   registerRequestSchema,
@@ -24,7 +26,11 @@ import {
   updateFixStatusSchema,
   upsertIntegrationSchema,
   type AuditProgressEvent,
+  type AuditTelemetryResponse,
   type CrawlCoverageSummary,
+  type CrawlerTelemetryEvent,
+  type CrawlerTopologyNode,
+  type CrawlerTopologyRoute,
   type FixStatus,
   type NormalizedFinding,
   type OverallScoreResult,
@@ -50,6 +56,7 @@ import {
   pillarScores,
   projects,
   recommendations,
+  redirectChains,
   reportArtifacts,
   robotsSnapshots,
   sessions,
@@ -673,12 +680,15 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
       .orderBy(auditEvents.createdAt);
 
     for (const ev of pastEvents) {
+      const rawMetrics = ev.metricsJson as (AuditProgressEvent['metrics'] & { telemetry?: CrawlerTelemetryEvent }) | null;
+      const telemetry = rawMetrics?.telemetry;
       sendEvent({
         id: ev.id,
         auditId: ev.auditId,
         stage: ev.stage as AuditProgressEvent['stage'],
         message: ev.message,
-        metrics: (ev.metricsJson as AuditProgressEvent['metrics']) ?? undefined,
+        metrics: rawMetrics ?? undefined,
+        telemetry,
         timestamp: ev.createdAt.toISOString(),
       });
     }
@@ -772,6 +782,274 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
         .offset(offset);
 
       return { page, limit, pages: rows, discoveredUrls: discRows };
+    },
+  );
+
+  // PERSISTED CRAWLER TELEMETRY & TOPOLOGY (powers Earth Radar, Crawler Network, and Route Telemetry)
+  app.get<{ Params: { auditId: string } }>(
+    '/api/audits/:auditId/telemetry',
+    async (req, reply): Promise<AuditTelemetryResponse | void> => {
+      const ctx = await requireAuthorizedAudit(req, reply, req.params.auditId);
+      if (!ctx) return;
+
+      const seedOrigin = ctx.audit.normalizedOrigin;
+      const pagesRows = await db
+        .select({
+          id: crawledPages.id,
+          discoveredUrlId: crawledPages.discoveredUrlId,
+          url: crawledPages.url,
+          finalUrl: crawledPages.finalUrl,
+          statusCode: crawledPages.statusCode,
+          responseTimeMs: crawledPages.responseTimeMs,
+          title: crawledPages.title,
+          createdAt: crawledPages.createdAt,
+        })
+        .from(crawledPages)
+        .where(eq(crawledPages.auditId, ctx.audit.id))
+        .limit(250);
+
+      // Load extracted links only for a bounded hub subset to avoid excessive JSON payload transfer
+      const linkSourceRows = await db
+        .select({
+          url: crawledPages.url,
+          createdAt: crawledPages.createdAt,
+          extractedDataJson: crawledPages.extractedDataJson,
+        })
+        .from(crawledPages)
+        .where(eq(crawledPages.auditId, ctx.audit.id))
+        .limit(25);
+      const linksByUrl = new Map(linkSourceRows.map((r) => [r.url, r.extractedDataJson]));
+
+      const discRows = await db
+        .select()
+        .from(discoveredUrls)
+        .where(eq(discoveredUrls.auditId, ctx.audit.id))
+        .limit(350);
+
+      const redirectRows = await db
+        .select()
+        .from(redirectChains)
+        .where(eq(redirectChains.auditId, ctx.audit.id))
+        .limit(150);
+
+      const discByUrl = new Map(discRows.map((d) => [d.normalizedUrl, d]));
+      const redirByStart = new Map(redirectRows.map((r) => [r.startUrl, r]));
+      const pageByUrl = new Map(pagesRows.map((p) => [p.url, p]));
+
+      const nodeMap = new Map<string, CrawlerTopologyNode>();
+      const routes: CrawlerTopologyRoute[] = [];
+      const seenEdges = new Set<string>();
+      const MAX_NODES = 350;
+      const MAX_ROUTES = 750;
+
+      const ensureNode = (
+        url: string,
+        opts: {
+          depth?: number;
+          discoveryMethod?: string;
+          processed?: boolean;
+        } = {},
+      ) => {
+        const existing = nodeMap.get(url);
+        if (existing) return existing;
+        if (nodeMap.size >= MAX_NODES) return null;
+
+        const crawled = pageByUrl.get(url);
+        const disc = discByUrl.get(url);
+        const redir = redirByStart.get(url);
+        const statusCode = crawled?.statusCode ?? null;
+        const depth = opts.depth ?? disc?.depth ?? 1;
+        const hasRedirect = Boolean(redir) || (crawled ? crawled.finalUrl !== crawled.url : false);
+        const isInternal = (() => {
+          try {
+            return new URL(url).origin === new URL(seedOrigin).origin;
+          } catch {
+            return false;
+          }
+        })();
+
+        const node: CrawlerTopologyNode = {
+          id: crawled?.id ?? disc?.id ?? `node-${nodeMap.size}`,
+          url,
+          label: formatTelemetryUrlLabel(url, seedOrigin),
+          pageType: classifyTelemetryPageType({
+            url,
+            seedOrigin,
+            statusCode,
+            hasRedirect,
+            processed: opts.processed ?? Boolean(crawled),
+            depth,
+          }),
+          statusCode,
+          crawlDepth: depth,
+          discoveryMethod: opts.discoveryMethod ?? disc?.discoverySource ?? 'discovered_url',
+          title: crawled?.title ?? null,
+          responseTimeMs: crawled?.responseTimeMs ?? null,
+          inboundCount: disc?.inboundInternalLinksCount ?? 0,
+          outboundCount: 0,
+          isInternal,
+          redirectDestination: redir?.finalUrl ?? (crawled && crawled.finalUrl !== crawled.url ? crawled.finalUrl : null),
+          errorMessage: disc?.outcome === 'failed' ? (disc.skipReason ?? 'Request failed') : null,
+        };
+        nodeMap.set(url, node);
+        return node;
+      };
+
+      // 1. Seed / root node first
+      const seedUrl = normalizeUrlPreserveParams(ctx.audit.targetUrl).normalizedUrl;
+      ensureNode(seedUrl, { depth: 0, discoveryMethod: 'seed', processed: true });
+
+      // 2. Ensure crawled pages and discovered URLs exist as nodes
+      for (const p of pagesRows) {
+        ensureNode(p.url, { processed: true });
+      }
+      for (const d of discRows) {
+        if (nodeMap.size >= MAX_NODES) break;
+        ensureNode(d.normalizedUrl, {
+          depth: d.depth,
+          discoveryMethod: d.discoverySource,
+          processed: d.outcome !== 'discovered' && d.outcome !== 'skipped',
+        });
+      }
+
+      // 3. Build routes from extracted links on bounded hub pages
+      for (const srcPage of pagesRows) {
+        if (routes.length >= MAX_ROUTES) break;
+        const srcNode = nodeMap.get(srcPage.url);
+        const discSrc = discByUrl.get(srcPage.url);
+        const extracted = linksByUrl.get(srcPage.url) as {
+          links?: Array<{
+            resolvedUrl?: string | null;
+            anchorText?: string | null;
+            linkType?: string;
+            isInternal?: boolean;
+          }>;
+        } | null | undefined;
+
+        const links = extracted?.links ?? [];
+        for (const lnk of links) {
+          if (routes.length >= MAX_ROUTES) break;
+          if (!lnk.resolvedUrl) continue;
+          if (lnk.linkType && !['internal_http', 'external_http'].includes(lnk.linkType)) continue;
+
+          const destUrl = lnk.resolvedUrl;
+          const edgeKey = `${srcPage.url}::${destUrl}`;
+          if (seenEdges.has(edgeKey)) continue;
+
+          const destCrawled = pageByUrl.get(destUrl);
+          const destDisc = discByUrl.get(destUrl);
+          // Prioritize crawled/discovered URLs or key external links within cap
+          if (!destCrawled && !destDisc && nodeMap.size >= MAX_NODES) continue;
+
+          const destNode = ensureNode(destUrl, {
+            depth: (discSrc?.depth ?? 0) + 1,
+            discoveryMethod: lnk.isInternal === false ? 'external_link' : 'internal_html_link',
+            processed: Boolean(destCrawled),
+          });
+          if (!destNode) continue;
+
+          seenEdges.add(edgeKey);
+          if (srcNode) srcNode.outboundCount += 1;
+          destNode.inboundCount = Math.max(destNode.inboundCount, 1);
+
+          const statusCode = destCrawled?.statusCode ?? null;
+          const redir = redirByStart.get(destUrl);
+          const hasRedirect = Boolean(redir) || (destCrawled ? destCrawled.finalUrl !== destCrawled.url : false) || (statusCode !== null && statusCode >= 300 && statusCode < 400);
+          const state: CrawlerTopologyRoute['state'] =
+            statusCode === 0 || (statusCode !== null && statusCode >= 400) || destDisc?.outcome === 'failed'
+              ? 'error'
+              : hasRedirect
+                ? 'redirect'
+                : statusCode !== null && statusCode >= 200 && statusCode < 300
+                  ? 'success'
+                  : 'pending';
+
+          routes.push({
+            id: `route-${routes.length + 1}`,
+            routeNumber: routes.length + 1,
+            sourceUrl: srcPage.url,
+            sourceLabel: formatTelemetryUrlLabel(srcPage.url, seedOrigin),
+            destinationUrl: destUrl,
+            destinationLabel: formatTelemetryUrlLabel(destUrl, seedOrigin),
+            httpStatus: statusCode,
+            responseTimeMs: destCrawled?.responseTimeMs ?? null,
+            discoveryMethod: destDisc?.discoverySource ?? (lnk.isInternal === false ? 'External link' : 'Internal HTML link'),
+            crawlDepth: destDisc?.depth ?? (discSrc?.depth ?? 0) + 1,
+            redirectDestination: redir?.finalUrl ?? (destCrawled && destCrawled.finalUrl !== destCrawled.url ? destCrawled.finalUrl : null),
+            referrerUrl: srcPage.url,
+            anchorText: lnk.anchorText ? lnk.anchorText.slice(0, 120) : null,
+            isInternal: lnk.isInternal ?? destNode.isInternal,
+            timestamp: (destCrawled?.createdAt ?? srcPage.createdAt).toISOString(),
+            attemptNumber: 1,
+            errorMessage: destDisc?.outcome === 'failed' ? (destDisc.skipReason ?? 'Request failed') : null,
+            state,
+          });
+        }
+      }
+
+      // 4. Fallback: ensure any crawled/discovered URL not yet covered via HTML links gets a seed/sitemap/discovery route
+      for (const node of nodeMap.values()) {
+        if (routes.length >= MAX_ROUTES) break;
+        if (node.url === seedUrl) continue;
+        const alreadyTarget = routes.some((r) => r.destinationUrl === node.url);
+        if (alreadyTarget) continue;
+
+        const state: CrawlerTopologyRoute['state'] =
+          node.statusCode === 0 || (node.statusCode !== null && node.statusCode >= 400) || node.errorMessage
+            ? 'error'
+            : node.redirectDestination || (node.statusCode !== null && node.statusCode >= 300 && node.statusCode < 400)
+              ? 'redirect'
+              : node.statusCode !== null && node.statusCode >= 200 && node.statusCode < 300
+                ? 'success'
+                : 'pending';
+
+        routes.push({
+          id: `route-${routes.length + 1}`,
+          routeNumber: routes.length + 1,
+          sourceUrl: seedUrl,
+          sourceLabel: formatTelemetryUrlLabel(seedUrl, seedOrigin),
+          destinationUrl: node.url,
+          destinationLabel: node.label,
+          httpStatus: node.statusCode,
+          responseTimeMs: node.responseTimeMs,
+          discoveryMethod: node.discoveryMethod,
+          crawlDepth: node.crawlDepth,
+          redirectDestination: node.redirectDestination,
+          referrerUrl: seedUrl,
+          anchorText: null,
+          isInternal: node.isInternal,
+          timestamp: (pageByUrl.get(node.url)?.createdAt ?? discByUrl.get(node.url)?.createdAt ?? ctx.audit.createdAt).toISOString(),
+          attemptNumber: 1,
+          errorMessage: node.errorMessage,
+          state,
+        });
+      }
+
+      let successfulCount = 0;
+      let redirectedCount = 0;
+      let failedCount = 0;
+      for (const r of routes) {
+        if (r.state === 'success') successfulCount++;
+        else if (r.state === 'redirect') redirectedCount++;
+        else if (r.state === 'error') failedCount++;
+      }
+
+      return {
+        auditId: ctx.audit.id,
+        seedOrigin,
+        status: ctx.audit.status,
+        nodes: Array.from(nodeMap.values()),
+        routes,
+        summary: {
+          totalDiscovered: discRows.length || nodeMap.size,
+          crawledCount: pagesRows.length,
+          routeCount: routes.length,
+          successfulCount,
+          redirectedCount,
+          failedCount,
+          truncated: discRows.length >= 500 || pagesRows.length >= 350 || routes.length >= MAX_ROUTES,
+        },
+      };
     },
   );
 

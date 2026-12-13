@@ -73,6 +73,19 @@ describe('Integration: Real-Time SSE Progress Replay & Reconnection', () => {
       const reconnectText = await reconnectRes.text();
       expect(reconnectText).toContain('Audit completed');
       expect(reconnectText).toContain('event: done');
+      expect(reconnectText).toContain('audit_score_calculated');
+
+      // Telemetry topology API returns persisted nodes and routes backed by DB records
+      const telRes = await fetch(`${apiAddr}/api/audits/${audit.id}/telemetry`, {
+        headers: { Authorization: `Bearer ${guestSessionToken}` },
+      });
+      expect(telRes.status).toBe(200);
+      const telJson = (await telRes.json()) as {
+        nodes: Array<{ url: string; statusCode: number | null }>;
+        summary: { crawledCount: number };
+      };
+      expect(telJson.nodes.length).toBeGreaterThanOrEqual(1);
+      expect(telJson.summary.crawledCount).toBeGreaterThanOrEqual(1);
     } finally {
       await app.close();
       await conn.close();

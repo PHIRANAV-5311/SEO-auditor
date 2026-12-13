@@ -1,5 +1,5 @@
 import { gunzipSync } from 'node:zlib';
-import { XMLParser } from 'fast-xml-parser';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { normalizeUrlPreserveParams } from '@seo-auditor/shared';
 
 export const MAX_SITEMAP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -67,6 +67,15 @@ export function parseSitemapXml(
     assertSafeXml(xmlText, sitemapUrl);
   } catch (err) {
     errors.push({ sitemapUrl, reason: (err as Error).message });
+    return { sitemapUrl, isIndex: false, childSitemaps, urls, errors, missingLastmodCount, duplicateCount };
+  }
+
+  const validation = XMLValidator.validate(xmlText);
+  if (validation !== true) {
+    errors.push({
+      sitemapUrl,
+      reason: `Invalid XML: ${validation.err.msg} (line ${validation.err.line}, col ${validation.err.col})`,
+    });
     return { sitemapUrl, isIndex: false, childSitemaps, urls, errors, missingLastmodCount, duplicateCount };
   }
 

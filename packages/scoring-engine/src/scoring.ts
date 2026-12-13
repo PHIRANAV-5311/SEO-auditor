@@ -2,6 +2,8 @@ import {
   CURRENT_RUBRIC,
   SCORING_RULES,
   type AeoScoreBreakdown,
+  type DeductionLedgerEntry,
+  type FindingSummaryCounts,
   type FixStatus,
   type NormalizedFinding,
   type OverallScoreResult,
@@ -21,6 +23,7 @@ export interface PillarAvailabilityMap {
 
 export interface ScoringInput {
   totalPagesEvaluated: number;
+  totalDiscoveredPages?: number;
   findings: NormalizedFinding[];
   pillarAvailability: PillarAvailabilityMap;
   aeoScoreBreakdown: AeoScoreBreakdown;
@@ -54,24 +57,31 @@ export function calculatePillarScore(params: {
   available: boolean;
   unavailableReason?: string;
   totalPagesEvaluated: number;
+  totalDiscoveredPages?: number;
   findings: NormalizedFinding[];
   excludedIssueFamilies: Set<string>;
-}): PillarScoreResult {
+}): { result: PillarScoreResult; ledger: DeductionLedgerEntry[] } {
   if (!params.available) {
     return {
-      pillar: params.pillar,
-      label: PILLAR_LABELS[params.pillar],
-      weight: params.weight,
-      available: false,
-      unavailableReason: params.unavailableReason ?? `${PILLAR_LABELS[params.pillar]} data unavailable.`,
-      score: null,
-      maxPossibleScore: 100,
-      deductionsApplied: 0,
-      findingCount: 0,
-      criticalCount: 0,
-      highCount: 0,
-      confidence: 'UNAVAILABLE',
-      methodologyNote: 'Excluded from denominator; missing API or crawl data is never treated as zero.',
+      result: {
+        pillar: params.pillar,
+        label: PILLAR_LABELS[params.pillar],
+        weight: params.weight,
+        available: false,
+        unavailableReason: params.unavailableReason ?? `${PILLAR_LABELS[params.pillar]} data unavailable.`,
+        score: null,
+        maxPossibleScore: 100,
+        deductionsApplied: 0,
+        findingCount: 0,
+        uniqueIssueGroupsCount: 0,
+        rawOccurrencesCount: 0,
+        criticalCount: 0,
+        highCount: 0,
+        confidence: 'UNAVAILABLE',
+        coverageNote: 'Data unavailable for this pillar.',
+        methodologyNote: 'Excluded from denominator; missing API or crawl data is never treated as zero.',
+      },
+      ledger: [],
     };
   }
 
@@ -79,7 +89,7 @@ export function calculatePillarScore(params: {
     (f) => f.category === params.pillar && !params.excludedIssueFamilies.has(f.issueFamily),
   );
 
-  // Only verified non-heuristic findings deduct points; group by issueFamily to cap duplicate deductions
+  // Only verified non-heuristic findings with baseDeduction > 0 deduct points; group by issueFamily
   const byFamily = new Map<string, NormalizedFinding[]>();
   for (const f of pillarFindings) {
     if (f.isHeuristic || f.confidence === 'UNAVAILABLE') continue;
@@ -89,41 +99,82 @@ export function calculatePillarScore(params: {
   }
 
   let totalDeduction = 0;
+  let rawOccurrencesTotal = 0;
+  const ledger: DeductionLedgerEntry[] = [];
   const pageCount = Math.max(1, params.totalPagesEvaluated);
 
-  // Sort families deterministically so calculation order is reproducible
+  // Sum raw occurrences cleanly (accounting for grouped findings storing rawOccurrencesCount)
+  for (const f of pillarFindings) {
+    rawOccurrencesTotal += f.evidence.rawOccurrencesCount ?? 1;
+  }
+
   const sortedFamilies = Array.from(byFamily.keys()).sort();
   for (const family of sortedFamilies) {
     const group = byFamily.get(family)!;
     const first = group[0]!;
     const rule = SCORING_RULES[first.ruleId];
-    if (!rule) continue;
+    if (!rule || rule.baseDeduction <= 0) continue;
 
-    const affectedUrls = new Set(group.map((g) => g.affectedUrl));
-    const prevalence = Math.min(1, affectedUrls.size / pageCount);
+    // Count unique affected pages accurately (combining grouped source page counts if present)
+    const directUrls = new Set(group.map((g) => g.affectedUrl));
+    const groupedSourcePages = group.reduce(
+      (max, g) => Math.max(max, g.evidence.uniqueSourcePagesCount ?? 0),
+      0,
+    );
+    const effectiveAffectedPages = Math.max(directUrls.size, groupedSourcePages);
+    const prevalence = Math.min(1, effectiveAffectedPages / pageCount);
     const confidenceWeight = first.confidence === 'HIGH' ? 1.0 : first.confidence === 'MEDIUM' ? 0.8 : 0.5;
     const rawDeduction = rule.baseDeduction * (0.55 + 0.45 * prevalence) * confidenceWeight;
-    const capped = Math.min(rule.deductionCap, rawDeduction);
+    const capped = roundOne(Math.min(rule.deductionCap, rawDeduction));
     totalDeduction += capped;
+
+    const famOccurrences = group.reduce((sum, g) => sum + (g.evidence.rawOccurrencesCount ?? 1), 0);
+    ledger.push({
+      ruleId: rule.ruleId,
+      issueFamily: family,
+      category: params.pillar,
+      uniqueAffectedPages: effectiveAffectedPages,
+      rawOccurrences: famOccurrences,
+      deductionApplied: capped,
+      cap: rule.deductionCap,
+      confidence: first.confidence,
+    });
   }
 
   const score = Math.max(0, Math.min(100, roundOne(100 - totalDeduction)));
   const criticalCount = pillarFindings.filter((f) => f.severity === 'Critical').length;
   const highCount = pillarFindings.filter((f) => f.severity === 'High').length;
 
+  const isPartialCoverage =
+    params.totalDiscoveredPages !== undefined &&
+    params.totalDiscoveredPages > params.totalPagesEvaluated;
+
+  const pillarConfidence: PillarScoreResult['confidence'] =
+    isPartialCoverage || pillarFindings.some((f) => f.confidence === 'MEDIUM')
+      ? 'MEDIUM'
+      : 'HIGH';
+
   return {
-    pillar: params.pillar,
-    label: PILLAR_LABELS[params.pillar],
-    weight: params.weight,
-    available: true,
-    score,
-    maxPossibleScore: 100,
-    deductionsApplied: roundOne(totalDeduction),
-    findingCount: pillarFindings.length,
-    criticalCount,
-    highCount,
-    confidence: pillarFindings.some((f) => f.confidence === 'MEDIUM') ? 'MEDIUM' : 'HIGH',
-    methodologyNote: `Scored deterministically with family deduction caps across ${pageCount} evaluated page(s).`,
+    result: {
+      pillar: params.pillar,
+      label: PILLAR_LABELS[params.pillar],
+      weight: params.weight,
+      available: true,
+      score,
+      maxPossibleScore: 100,
+      deductionsApplied: roundOne(totalDeduction),
+      findingCount: pillarFindings.length,
+      uniqueIssueGroupsCount: new Set(pillarFindings.map((f) => f.issueFamily)).size,
+      rawOccurrencesCount: rawOccurrencesTotal,
+      criticalCount,
+      highCount,
+      confidence: pillarConfidence,
+      coverageNote: isPartialCoverage
+        ? `Partial coverage (${params.totalPagesEvaluated} of ${params.totalDiscoveredPages} discovered).`
+        : `${params.totalPagesEvaluated} evaluated.`,
+      methodologyNote: `Scored deterministically with family deduction caps across ${pageCount} evaluated page(s).`,
+    },
+    ledger,
   };
 }
 
@@ -132,17 +183,21 @@ export function calculateOverallScores(input: ScoringInput): OverallScoreResult 
   const excluded = new Set(input.excludedIssueFamilies ?? []);
   const pillars: PillarKey[] = ['technical', 'onpage', 'speed', 'offpage'];
 
-  const pillarScores: PillarScoreResult[] = pillars.map((p) =>
+  const pillarOutputs = pillars.map((p) =>
     calculatePillarScore({
       pillar: p,
       weight: rubric.weights[p],
       available: input.pillarAvailability[p].available,
       unavailableReason: input.pillarAvailability[p].reason,
       totalPagesEvaluated: input.totalPagesEvaluated,
+      totalDiscoveredPages: input.totalDiscoveredPages,
       findings: input.findings,
       excludedIssueFamilies: excluded,
     }),
   );
+
+  const pillarScores = pillarOutputs.map((o) => o.result);
+  const deductionLedger = pillarOutputs.flatMap((o) => o.ledger);
 
   const totalWeight = pillars.reduce((sum, p) => sum + rubric.weights[p], 0);
   const availablePillars = pillarScores.filter((ps) => ps.available && ps.score !== null);
@@ -155,6 +210,9 @@ export function calculateOverallScores(input: ScoringInput): OverallScoreResult 
   let status: OverallScoreResult['status'] = 'Complete';
   let suppressedReason: string | undefined;
 
+  const isPartialPageCoverage =
+    input.totalDiscoveredPages !== undefined && input.totalDiscoveredPages > input.totalPagesEvaluated;
+
   if (coverageRatio < rubric.minimumReliabilityCoverage || availablePillars.length === 0) {
     status = 'Insufficient Data';
     suppressedReason = `Measurement coverage (${measurementCoverage}%) is below the ${Math.round(
@@ -163,8 +221,23 @@ export function calculateOverallScores(input: ScoringInput): OverallScoreResult 
   } else {
     const weightedSum = availablePillars.reduce((sum, ps) => sum + (ps.score ?? 0) * ps.weight, 0);
     seoHealthScore = roundOne(weightedSum / availableWeight);
-    status = measurementCoverage < 100 ? 'Provisional' : 'Complete';
+    status = measurementCoverage < 100 || isPartialPageCoverage ? 'Provisional' : 'Complete';
   }
+
+  const activeFindings = input.findings.filter((f) => !excluded.has(f.issueFamily));
+  const findingSummary: FindingSummaryCounts = {
+    uniqueIssueGroups: new Set(activeFindings.map((f) => f.issueFamily)).size,
+    uniqueAffectedPages: new Set(activeFindings.map((f) => f.affectedUrl)).size,
+    rawOccurrences: activeFindings.reduce((s, f) => s + (f.evidence.rawOccurrencesCount ?? 1), 0),
+    criticalFindings: activeFindings.filter((f) => f.severity === 'Critical').length,
+    highFindings: activeFindings.filter((f) => f.severity === 'High').length,
+    mediumFindings: activeFindings.filter((f) => f.severity === 'Medium').length,
+    lowFindings: activeFindings.filter((f) => f.severity === 'Low').length,
+    informationalFindings: activeFindings.filter((f) => f.severity === 'Informational').length,
+    unverifiedObservations: activeFindings.filter(
+      (f) => f.issueFamily === 'network_transport_unverified' || f.issueFamily === 'canonical_unverified_target',
+    ).length,
+  };
 
   return {
     rubricVersion: rubric.version,
@@ -174,8 +247,9 @@ export function calculateOverallScores(input: ScoringInput): OverallScoreResult 
     suppressedReason,
     pillarScores,
     aeoReadinessScore: input.aeoScoreBreakdown,
-    methodologyDisclaimer:
-      'SEO Health Score is an internal SEONEXA v4.0.0 rubric weighted across measured pillars. It is not an official Google score or ranking factor.',
+    findingSummary,
+    deductionLedger,
+    methodologyDisclaimer: `SEO Health Score is an internal SEONEXA v${rubric.version} rubric weighted across measured pillars. It is not an official Google score or ranking factor.`,
     calculatedAt: input.calculatedAt ?? new Date().toISOString(),
   };
 }
@@ -189,6 +263,9 @@ export function generatePrioritizedRecommendations(
 
   const byFamily = new Map<string, NormalizedFinding[]>();
   for (const f of input.findings) {
+    // Do not turn informational zero-deduction notes (like Cloudflare email protection) into error recommendations
+    const rule = SCORING_RULES[f.ruleId];
+    if (f.severity === 'Informational' && (!rule || rule.baseDeduction === 0)) continue;
     const arr = byFamily.get(f.issueFamily) ?? [];
     arr.push(f);
     byFamily.set(f.issueFamily, arr);
@@ -198,10 +275,20 @@ export function generatePrioritizedRecommendations(
   for (const [issueFamily, group] of byFamily.entries()) {
     const first = group[0]!;
     const rule = SCORING_RULES[first.ruleId];
-    const sampleUrls = Array.from(new Set(group.map((g) => g.affectedUrl))).slice(0, 10);
-    const affectedPagesCount = new Set(group.map((g) => g.affectedUrl)).size;
+    const sampleUrls = Array.from(
+      new Set(
+        group.flatMap((g) =>
+          g.evidence.sourcePagesSample && g.evidence.sourcePagesSample.length > 0
+            ? g.evidence.sourcePagesSample
+            : [g.affectedUrl],
+        ),
+      ),
+    ).slice(0, 10);
 
-    // Simulate resolving ONLY this issue family using the actual scoring engine
+    const groupedCount = group.reduce((max, g) => Math.max(max, g.evidence.uniqueSourcePagesCount ?? 0), 0);
+    const affectedPagesCount = Math.max(new Set(group.map((g) => g.affectedUrl)).size, groupedCount);
+    const rawOccurrencesCount = group.reduce((s, g) => s + (g.evidence.rawOccurrencesCount ?? 1), 0);
+
     let expectedScoreImpact = 0;
     if (first.category !== 'aeo' && baseline.seoHealthScore !== null) {
       const simulated = calculateOverallScores({
@@ -221,6 +308,7 @@ export function generatePrioritizedRecommendations(
       category: first.category,
       title: first.title,
       affectedPagesCount,
+      rawOccurrencesCount,
       sampleAffectedUrls: sampleUrls,
       evidenceSummary: `${first.evidence.detectedValue} (expected: ${first.evidence.expectedCondition})`,
       whyItMatters: first.description,
@@ -254,6 +342,7 @@ export function simulateScoreProjection(
   selectedIssueFamilies: string[],
   hasGscHistoricalData = false,
 ): ScoreProjectionResult {
+  const rubric = input.rubric ?? CURRENT_RUBRIC;
   const current = calculateOverallScores(input);
   const uniqueSelected = Array.from(new Set(selectedIssueFamilies));
 
@@ -264,7 +353,11 @@ export function simulateScoreProjection(
 
   const remainingFamilies = new Set(
     input.findings
-      .filter((f) => !uniqueSelected.includes(f.issueFamily))
+      .filter((f) => {
+        if (uniqueSelected.includes(f.issueFamily)) return false;
+        const rule = SCORING_RULES[f.ruleId];
+        return !(f.severity === 'Informational' && (!rule || rule.baseDeduction === 0));
+      })
       .map((f) => f.issueFamily),
   );
 
@@ -283,8 +376,7 @@ export function simulateScoreProjection(
     remainingIssueCount: remainingFamilies.size,
     selectedIssueFamilies: uniqueSelected,
     label: 'Estimated score if the selected improvements are successfully implemented.',
-    disclaimer:
-      'Projections are recalculated deterministically against the v4.0.0 rubric with deduction caps and coverage preserved. Marking fixes completed does not alter measured scores until verified by a fresh crawl. Ranking improvements are never guaranteed.',
+    disclaimer: `Projections are recalculated deterministically against the v${rubric.version} rubric with deduction caps and coverage preserved. Marking fixes completed does not alter measured scores until verified by a fresh crawl. Ranking improvements are never guaranteed.`,
     rankingProjectionNote: hasGscHistoricalData
       ? 'Historical Search Console impressions and click trends are available for opportunity correlation.'
       : 'Insufficient data for a reliable ranking projection.',

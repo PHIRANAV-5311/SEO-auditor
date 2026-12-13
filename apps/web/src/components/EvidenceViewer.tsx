@@ -17,11 +17,17 @@ export interface FindingWithEvidence {
   remediationGuidance: string;
   evidence: {
     url: string;
+    targetUrl?: string | null;
+    httpMethod?: string | null;
+    statusCode?: number | null;
+    statusSource?: string | null;
     detectedValue: string;
     expectedCondition: string;
     htmlElement?: string | null;
     responseHeadersJson?: Record<string, string> | null;
     apiSource?: string | null;
+    uniqueSourcePagesCount?: number | null;
+    rawOccurrencesCount?: number | null;
   } | null;
 }
 
@@ -124,6 +130,28 @@ export function EvidenceViewer({ findings }: { findings: FindingWithEvidence[] }
                         <span className="text-slate-400">Detection Method: </span>
                         <span className="text-slate-200">{f.detectionMethod} ({f.ruleId})</span>
                       </div>
+                      {f.evidence?.targetUrl && (
+                        <div>
+                          <span className="text-slate-400">Target URL: </span>
+                          <span className="font-mono text-[#00F0FF] break-all">{f.evidence.targetUrl}</span>
+                        </div>
+                      )}
+                      {(f.evidence?.httpMethod || f.evidence?.statusCode !== undefined || f.evidence?.statusSource) && (
+                        <div>
+                          <span className="text-slate-400">HTTP Provenance: </span>
+                          <span className="font-mono text-slate-200">
+                            {f.evidence.httpMethod ?? 'GET'} · {f.evidence.statusCode ?? 'N/A'} · {f.evidence.statusSource ?? 'UNKNOWN'}
+                          </span>
+                        </div>
+                      )}
+                      {typeof f.evidence?.uniqueSourcePagesCount === 'number' && typeof f.evidence?.rawOccurrencesCount === 'number' && (
+                        <div>
+                          <span className="text-slate-400">Root-Cause Scope: </span>
+                          <span className="text-slate-200">
+                            {f.evidence.uniqueSourcePagesCount} pages · {f.evidence.rawOccurrencesCount} occurrences
+                          </span>
+                        </div>
+                      )}
                       <div>
                         <span className="text-slate-400">Detected Value: </span>
                         <span className="text-rose-300 break-all">{f.evidence?.detectedValue ?? 'N/A'}</span>

@@ -80,6 +80,18 @@ export async function generateAuditPdfBuffer(input: PdfReportInput): Promise<Buf
     doc.text(
       `Discovered URLs: ${input.coverage.totalDiscovered} | Fetched: ${input.coverage.fetchedCount} | Rendered (Chromium): ${input.coverage.renderedCount} | Robots-Blocked: ${input.coverage.robotsBlockedCount} | Failed: ${input.coverage.failedCount} | Skipped: ${input.coverage.skippedCount} | Coverage: ${input.coverage.coveragePercentage}%`,
     );
+    if (input.coverage.detailed) {
+      const d = input.coverage.detailed;
+      doc.fontSize(9).fillColor('#334155').text(
+        `HTML Analysis: ${d.htmlAnalysis.fetchedHtmlResponses} fetched HTML -> ${d.htmlAnalysis.eligibleHtml200Pages} eligible 200 HTML -> ${d.htmlAnalysis.analyzedHtmlPages} analyzed | Rendering Coverage: ${d.rendering.successfulRenders}/${d.rendering.eligibleRenderingCandidates} (${d.rendering.renderingCoveragePercentage}%) | Documents Checked: ${d.documentsAndAssets.checkedDocuments}/${d.documentsAndAssets.discoveredDocuments} | Assets Checked: ${d.documentsAndAssets.checkedAssets}/${d.documentsAndAssets.discoveredAssets} | Invariants Passed: ${d.invariantsPassed}`,
+      );
+    }
+    if (input.scores.findingSummary) {
+      const fs = input.scores.findingSummary;
+      doc.fontSize(9).fillColor('#334155').text(
+        `Findings Summary: ${fs.uniqueIssueGroups} unique issue group(s), ${fs.uniqueAffectedPages} unique affected page(s), ${fs.rawOccurrences} raw occurrence(s) (Critical: ${fs.criticalFindings}, High: ${fs.highFindings}, Medium: ${fs.mediumFindings}, Low: ${fs.lowFindings}, Unverified: ${fs.unverifiedObservations})`,
+      );
+    }
     if (input.coverage.isPartial) {
       doc.fillColor('#B45309').text('Notice: Crawl reached configured page limit or skipped URLs; coverage is partial.');
     }

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CURRENT_RUBRIC, SCORING_RULES } from '@seo-auditor/shared';
+import { RUBRIC_VERSIONS, SCORING_RULES } from '@seo-auditor/shared';
 import type { DatabaseConnection } from './client.js';
 import { rubricVersions, scoringRules } from './schema/index.js';
 
@@ -22,15 +22,17 @@ export async function runMigrations(conn: DatabaseConnection): Promise<void> {
 }
 
 export async function seedRubricAndRules(conn: DatabaseConnection): Promise<void> {
-  await conn.db
-    .insert(rubricVersions)
-    .values({
-      version: CURRENT_RUBRIC.version,
-      weightsJson: CURRENT_RUBRIC.weights,
-      minimumReliabilityCoverage: CURRENT_RUBRIC.minimumReliabilityCoverage,
-      description: CURRENT_RUBRIC.description,
-    })
-    .onConflictDoNothing();
+  for (const rubric of Object.values(RUBRIC_VERSIONS)) {
+    await conn.db
+      .insert(rubricVersions)
+      .values({
+        version: rubric.version,
+        weightsJson: rubric.weights,
+        minimumReliabilityCoverage: rubric.minimumReliabilityCoverage,
+        description: rubric.description,
+      })
+      .onConflictDoNothing();
+  }
 
   for (const rule of Object.values(SCORING_RULES)) {
     await conn.db

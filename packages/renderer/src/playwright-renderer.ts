@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { chromium, type Browser } from 'playwright';
-import type { DeviceProfile } from '@seo-auditor/shared';
+import { getCrawlerIdentity, type DeviceProfile } from '@seo-auditor/shared';
 import {
   extractHtmlData,
   validateAndResolveUrl,
@@ -110,7 +110,8 @@ export class PlaywrightRenderer {
       deviceProfile === 'mobile'
         ? 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36'
         : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-    const userAgent = options.userAgentSuffix ? `${baseUa} ${options.userAgentSuffix}` : `${baseUa} SEONEXABot/1.0`;
+    const crawlerUa = getCrawlerIdentity().userAgent.split(' ')[0] ?? 'SEONEXABot/1.0';
+    const userAgent = options.userAgentSuffix ? `${baseUa} ${options.userAgentSuffix}` : `${baseUa} ${crawlerUa}`;
 
     const context = await this.browser.newContext({
       viewport: deviceProfile === 'mobile' ? { width: 390, height: 844 } : { width: 1440, height: 900 },

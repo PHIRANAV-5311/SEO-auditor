@@ -1,9 +1,21 @@
 import * as cheerio from 'cheerio';
-import { normalizeUrlPreserveParams } from '@seo-auditor/shared';
+import {
+  isCloudflareEmailProtectionContext,
+  normalizeUrlPreserveParams,
+  type LinkType,
+} from '@seo-auditor/shared';
 
 export interface ExtractedHeading {
   level: number;
   text: string;
+  isHidden: boolean;
+}
+
+export interface ExtractedCanonicalTag {
+  rawHref: string;
+  resolvedUrl: string | null;
+  isEmpty: boolean;
+  isPlaceholder: boolean;
 }
 
 export interface ExtractedLink {
@@ -11,12 +23,16 @@ export interface ExtractedLink {
   resolvedUrl: string | null;
   anchorText: string;
   rel: string;
+  linkType: LinkType;
   isInternal: boolean;
+  isCloudflareEmailProtection: boolean;
   nofollow: boolean;
+  rawHtmlSnippet: string;
 }
 
 export interface ExtractedImage {
   src: string;
+  resolvedSrc: string | null;
   hasAltAttr: boolean;
   alt: string | null;
   isDecorative: boolean;
@@ -38,8 +54,14 @@ export interface ExtractedStructuredDataBlock {
 
 export interface ExtractedHtmlData {
   title: string | null;
+  titleCount: number;
   metaDescription: string | null;
+  metaDescriptionCount: number;
   canonicalUrl: string | null;
+  canonicals: ExtractedCanonicalTag[];
+  hasEmptyCanonical: boolean;
+  hasMultipleCanonicals: boolean;
+  hasConflictingCanonicals: boolean;
   metaRobots: string | null;
   lang: string | null;
   openGraph: Record<string, string>;
@@ -48,6 +70,7 @@ export interface ExtractedHtmlData {
   pagination: { next: string | null; prev: string | null };
   headings: ExtractedHeading[];
   h1Texts: string[];
+  hiddenH1Texts: string[];
   links: ExtractedLink[];
   images: ExtractedImage[];
   structuredData: ExtractedStructuredDataBlock[];
@@ -56,6 +79,7 @@ export interface ExtractedHtmlData {
   authorText: string | null;
   publishedDate: string | null;
   modifiedDate: string | null;
+  isCloudflareChallengePage: boolean;
 }
 
 function collectJsonLdTypes(node: unknown, types: Set<string>): void {
@@ -77,27 +101,54 @@ function collectJsonLdTypes(node: unknown, types: Set<string>): void {
   }
 }
 
+function hasPlaceholderToken(rawHref: string): boolean {
+  return /%[a-zA-Z0-9_-]+%|{{\s*[\w.-]+\s*}}|\$\{[\w.-]+\}/.test(rawHref);
+}
+
 export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlData {
   const $ = cheerio.load(html);
   const pageOrigin = new URL(pageUrl).origin;
 
-  const titleEl = $('head > title').first().text().trim() || $('title').first().text().trim();
+  const titleElements = $('title');
+  const titleCount = titleElements.length;
+  const titleEl = $('head > title').first().text().trim() || titleElements.first().text().trim();
   const title = titleEl.length > 0 ? titleEl : null;
 
+  const descEls = $('meta[name="description" i], meta[property="description" i]');
+  const metaDescriptionCount = descEls.length;
   const descAttr =
     $('meta[name="description" i]').attr('content') ??
     $('meta[property="description" i]').attr('content');
   const metaDescription = descAttr !== undefined ? descAttr.trim() : null;
 
-  const canonicalRaw = $('link[rel="canonical" i]').attr('href')?.trim() ?? null;
-  let canonicalUrl: string | null = null;
-  if (canonicalRaw) {
-    try {
-      canonicalUrl = normalizeUrlPreserveParams(canonicalRaw, pageUrl).normalizedUrl;
-    } catch {
-      canonicalUrl = canonicalRaw;
+  // Extract ALL link[rel="canonical"] elements
+  const canonicals: ExtractedCanonicalTag[] = [];
+  $('link[rel="canonical" i]').each((_, el) => {
+    const rawHref = $(el).attr('href')?.trim() ?? '';
+    const isEmpty = rawHref.length === 0;
+    const isPlaceholder = !isEmpty && hasPlaceholderToken(rawHref);
+    let resolvedUrl: string | null = null;
+    if (!isEmpty && !isPlaceholder) {
+      try {
+        resolvedUrl = normalizeUrlPreserveParams(rawHref, pageUrl).normalizedUrl;
+      } catch {
+        resolvedUrl = null;
+      }
+    } else if (isPlaceholder) {
+      try {
+        resolvedUrl = new URL(rawHref, pageUrl).toString();
+      } catch {
+        resolvedUrl = rawHref;
+      }
     }
-  }
+    canonicals.push({ rawHref, resolvedUrl, isEmpty, isPlaceholder });
+  });
+
+  const nonEmptyResolved = canonicals.filter((c) => !c.isEmpty).map((c) => c.resolvedUrl ?? c.rawHref);
+  const canonicalUrl = nonEmptyResolved[0] ?? null;
+  const hasEmptyCanonical = canonicals.some((c) => c.isEmpty);
+  const hasMultipleCanonicals = canonicals.length > 1;
+  const hasConflictingCanonicals = new Set(nonEmptyResolved).size > 1;
 
   const metaRobots = $('meta[name="robots" i]').attr('content')?.trim() ?? null;
   const lang = $('html').attr('lang')?.trim() ?? null;
@@ -128,46 +179,181 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
     prev: $('link[rel="prev" i]').attr('href')?.trim() ?? null,
   };
 
+  // Heading extraction including nested elements, aria-label/img-alt fallback, and hidden detection
   const headings: ExtractedHeading[] = [];
   const h1Texts: string[] = [];
+  const hiddenH1Texts: string[] = [];
   $('h1, h2, h3, h4, h5, h6').each((_, el) => {
     const tag = el.tagName.toLowerCase();
     const level = Number(tag.slice(1));
-    const text = $(el).text().replace(/\s+/g, ' ').trim();
-    headings.push({ level, text });
-    if (level === 1 && text) h1Texts.push(text);
+    const $el = $(el);
+    let text = $el.text().replace(/\s+/g, ' ').trim();
+    if (!text) {
+      const aria = $el.attr('aria-label')?.trim() ?? '';
+      const imgAlt = $el.find('img[alt]').first().attr('alt')?.trim() ?? '';
+      text = aria || imgAlt;
+    }
+    const style = ($el.attr('style') ?? '').toLowerCase().replace(/\s+/g, '');
+    const isHidden =
+      $el.attr('aria-hidden') === 'true' ||
+      $el.attr('hidden') !== undefined ||
+      style.includes('display:none') ||
+      style.includes('visibility:hidden');
+
+    headings.push({ level, text, isHidden });
+    if (level === 1 && text) {
+      if (isHidden) hiddenH1Texts.push(text);
+      else h1Texts.push(text);
+    }
   });
 
+  const pageHasEmailDecodeScript =
+    $('script[src*="email-decode.min.js" i]').length > 0 ||
+    $('script[src*="/cdn-cgi/scripts/" i][src*="email-decode" i]').length > 0;
+
+  // Link extraction with explicit LinkType & Cloudflare Email Obfuscation awareness
   const links: ExtractedLink[] = [];
   $('a[href]').each((_, el) => {
-    const rawHref = $(el).attr('href')?.trim() ?? '';
-    if (!rawHref || rawHref.startsWith('#') || /^(mailto:|tel:|javascript:)/i.test(rawHref)) {
+    const $el = $(el);
+    const rawHref = $el.attr('href')?.trim() ?? '';
+    const rel = ($el.attr('rel') ?? '').toLowerCase();
+    const anchorText = $el.text().replace(/\s+/g, ' ').trim();
+    const classAttr = $el.attr('class') ?? '';
+    const dataCfEmail = $el.attr('data-cfemail') ?? null;
+    const hasCfEmailChild = $el.find('[data-cfemail], .__cf_email__').length > 0;
+    const rawHtmlSnippet = $.html(el).slice(0, 220);
+
+    const isCfEmail = isCloudflareEmailProtectionContext({
+      href: rawHref,
+      classAttr,
+      dataCfEmail,
+      hasCfEmailChild,
+      pageHasEmailDecodeScript,
+    });
+
+    if (isCfEmail) {
+      links.push({
+        rawHref,
+        resolvedUrl: null,
+        anchorText,
+        rel,
+        linkType: 'email_obfuscation',
+        isInternal: false,
+        isCloudflareEmailProtection: true,
+        nofollow: rel.split(/\s+/).includes('nofollow'),
+        rawHtmlSnippet,
+      });
       return;
     }
-    const rel = ($(el).attr('rel') ?? '').toLowerCase();
-    const anchorText = $(el).text().replace(/\s+/g, ' ').trim();
+
+    if (!rawHref) {
+      links.push({
+        rawHref,
+        resolvedUrl: null,
+        anchorText,
+        rel,
+        linkType: 'empty',
+        isInternal: false,
+        isCloudflareEmailProtection: false,
+        nofollow: rel.split(/\s+/).includes('nofollow'),
+        rawHtmlSnippet,
+      });
+      return;
+    }
+
+    if (rawHref.startsWith('#')) {
+      links.push({
+        rawHref,
+        resolvedUrl: null,
+        anchorText,
+        rel,
+        linkType: 'fragment',
+        isInternal: false,
+        isCloudflareEmailProtection: false,
+        nofollow: false,
+        rawHtmlSnippet,
+      });
+      return;
+    }
+    if (/^mailto:/i.test(rawHref)) {
+      links.push({
+        rawHref,
+        resolvedUrl: null,
+        anchorText,
+        rel,
+        linkType: 'mailto',
+        isInternal: false,
+        isCloudflareEmailProtection: false,
+        nofollow: false,
+        rawHtmlSnippet,
+      });
+      return;
+    }
+    if (/^tel:/i.test(rawHref)) {
+      links.push({
+        rawHref,
+        resolvedUrl: null,
+        anchorText,
+        rel,
+        linkType: 'tel',
+        isInternal: false,
+        isCloudflareEmailProtection: false,
+        nofollow: false,
+        rawHtmlSnippet,
+      });
+      return;
+    }
+    if (/^javascript:/i.test(rawHref)) {
+      links.push({
+        rawHref,
+        resolvedUrl: null,
+        anchorText,
+        rel,
+        linkType: 'javascript',
+        isInternal: false,
+        isCloudflareEmailProtection: false,
+        nofollow: false,
+        rawHtmlSnippet,
+      });
+      return;
+    }
+
     let resolvedUrl: string | null = null;
     let isInternal = false;
+    let linkType: LinkType = 'special_app';
     try {
       const norm = normalizeUrlPreserveParams(rawHref, pageUrl);
       resolvedUrl = norm.normalizedUrl;
       isInternal = norm.origin === pageOrigin;
+      linkType = isInternal ? 'internal_http' : 'external_http';
     } catch {
       resolvedUrl = null;
     }
+
     links.push({
       rawHref,
       resolvedUrl,
       anchorText,
       rel,
+      linkType,
       isInternal,
+      isCloudflareEmailProtection: false,
       nofollow: rel.split(/\s+/).includes('nofollow'),
+      rawHtmlSnippet,
     });
   });
 
   const images: ExtractedImage[] = [];
   $('img').each((_, el) => {
     const src = $(el).attr('src')?.trim() ?? $(el).attr('data-src')?.trim() ?? '';
+    let resolvedSrc: string | null = null;
+    if (src && !src.startsWith('data:')) {
+      try {
+        resolvedSrc = normalizeUrlPreserveParams(src, pageUrl).normalizedUrl;
+      } catch {
+        resolvedSrc = null;
+      }
+    }
     const altRaw = $(el).attr('alt');
     const hasAltAttr = altRaw !== undefined;
     const alt = hasAltAttr ? altRaw.trim() : null;
@@ -176,6 +362,7 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
     const isDecorative = (hasAltAttr && alt === '') || role === 'presentation' || role === 'none' || ariaHidden;
     images.push({
       src,
+      resolvedSrc,
       hasAltAttr,
       alt,
       isDecorative,
@@ -248,6 +435,11 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
   const modifiedDate =
     $('meta[property="article:modified_time" i]').attr('content')?.trim() ?? null;
 
+  const isCloudflareChallengePage =
+    Boolean($('#challenge-running, #challenge-form, .cf-browser-verification').length) ||
+    /just a moment\.\.\./i.test(title ?? '') ||
+    /attention required! \| cloudflare/i.test(title ?? '');
+
   // Main content extraction on a cloned DOM stripping boilerplate containers
   const $clone = cheerio.load(html);
   $clone('script, style, noscript, svg, template, nav, header, footer, aside').remove();
@@ -258,8 +450,14 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
 
   return {
     title,
+    titleCount,
     metaDescription,
+    metaDescriptionCount,
     canonicalUrl,
+    canonicals,
+    hasEmptyCanonical,
+    hasMultipleCanonicals,
+    hasConflictingCanonicals,
     metaRobots,
     lang,
     openGraph,
@@ -268,6 +466,7 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
     pagination,
     headings,
     h1Texts,
+    hiddenH1Texts,
     links,
     images,
     structuredData,
@@ -276,5 +475,6 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
     authorText: authorText && authorText.length > 0 ? authorText : null,
     publishedDate: publishedDate && publishedDate.length > 0 ? publishedDate : null,
     modifiedDate: modifiedDate && modifiedDate.length > 0 ? modifiedDate : null,
+    isCloudflareChallengePage,
   };
 }

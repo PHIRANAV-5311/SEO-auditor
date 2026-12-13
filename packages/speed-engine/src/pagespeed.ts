@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { SCORING_RULES, type DeviceProfile, type NormalizedFinding } from '@seo-auditor/shared';
-import type { CrawledPageRecord } from '@seo-auditor/seo-engine';
+import { isEligibleHtmlRecord, type CrawledPageRecord } from '@seo-auditor/seo-engine';
 
 export const CWV_THRESHOLDS_VERSION = 'cwv-2026.1';
 
@@ -17,7 +17,7 @@ export const CWV_THRESHOLDS = {
 };
 
 export interface LabPerformanceMetrics {
-  lighthouseScore: number | null; // 0-100
+  lighthouseScore: number | null;
   lcpMs: number | null;
   cls: number | null;
   fcpMs: number | null;
@@ -55,11 +55,14 @@ export interface PageSpeedSampleResult {
   field: CruxFieldMetrics;
   bottlenecks: PerformanceBottleneck[];
   error?: string;
+  quotaExhausted?: boolean;
 }
 
 export interface SpeedEngineReport {
   available: boolean;
   unavailableReason?: string;
+  quotaExhausted?: boolean;
+  requestsAttempted?: number;
   thresholdsVersion: string;
   samples: PageSpeedSampleResult[];
   summary: {
@@ -74,6 +77,16 @@ export interface SpeedEngineReport {
   findings: NormalizedFinding[];
 }
 
+// Short-lived cache & daily quota circuit breaker
+const CACHE_TTL_MS = 15 * 60 * 1000;
+const psiCache = new Map<string, { expiresAt: number; result: PageSpeedSampleResult }>();
+let dailyQuotaBreakerUntil = 0;
+
+export function resetPageSpeedCircuitBreakerForTesting(): void {
+  dailyQuotaBreakerUntil = 0;
+  psiCache.clear();
+}
+
 export function selectSpeedSampleUrls(
   seedUrl: string,
   pages: CrawledPageRecord[],
@@ -82,9 +95,10 @@ export function selectSpeedSampleUrls(
   const selected: string[] = [seedUrl];
   const seen = new Set<string>([seedUrl]);
 
-  const candidates = pages.filter((p) => p.statusCode === 200 && !p.robotsBlocked && !seen.has(p.url));
+  const candidates = pages.filter(
+    (p) => isEligibleHtmlRecord(p) && p.statusCode === 200 && !p.robotsBlocked && !seen.has(p.url),
+  );
 
-  // Prioritize slow TTFB or large response pages first, then diverse first-segment templates
   const bySlowest = [...candidates].sort((a, b) => b.responseTimeMs - a.responseTimeMs);
   for (const p of bySlowest.slice(0, 2)) {
     if (selected.length >= maxSamples) break;
@@ -201,12 +215,38 @@ function parseFieldMetrics(
   };
 }
 
+function isDailyQuotaExceededBody(bodyText: string): boolean {
+  return /Queries per day|dailyLimitExceeded|rateLimitExceeded|quota exceeded/i.test(bodyText);
+}
+
 export async function fetchPageSpeedSample(
   targetUrl: string,
   strategy: DeviceProfile,
   apiKey?: string,
   fetchImpl: typeof fetch = fetch,
+  bypassCache = false,
 ): Promise<PageSpeedSampleResult> {
+  const cacheKey = `${strategy}:${targetUrl}`;
+  if (!bypassCache) {
+    const cached = psiCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.result;
+    }
+  }
+
+  if (Date.now() < dailyQuotaBreakerUntil) {
+    return {
+      url: targetUrl,
+      strategy,
+      measuredAt: new Date().toISOString(),
+      lab: null,
+      field: parseFieldMetrics(undefined, undefined),
+      bottlenecks: [],
+      quotaExhausted: true,
+      error: 'PageSpeed Insights daily quota circuit breaker active — skipping further requests.',
+    };
+  }
+
   const endpoint = new URL('https://www.googleapis.com/pagespeedonline/v5/runPagespeed');
   endpoint.searchParams.set('url', targetUrl);
   endpoint.searchParams.set('strategy', strategy.toUpperCase());
@@ -215,14 +255,93 @@ export async function fetchPageSpeedSample(
     endpoint.searchParams.set('key', apiKey);
   }
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-    const res = await fetchImpl(endpoint.toString(), { signal: controller.signal });
-    clearTimeout(timer);
+  const maxAttempts = 2;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      const res = await fetchImpl(endpoint.toString(), { signal: controller.signal });
+      clearTimeout(timer);
 
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        const dailyQuota = res.status === 429 && isDailyQuotaExceededBody(body);
+        if (dailyQuota) {
+          // Trip circuit breaker for 10 minutes so we stop all futile retries immediately
+          dailyQuotaBreakerUntil = Date.now() + 10 * 60 * 1000;
+          return {
+            url: targetUrl,
+            strategy,
+            measuredAt: new Date().toISOString(),
+            lab: null,
+            field: parseFieldMetrics(undefined, undefined),
+            bottlenecks: [],
+            quotaExhausted: true,
+            error: `PageSpeed API HTTP 429 (Daily Quota Exhausted): ${body.slice(0, 180)}`,
+          };
+        }
+
+        if ((res.status === 429 || res.status === 503) && attempt < maxAttempts - 1) {
+          const retryAfterSec = Number(res.headers.get('retry-after') ?? 0);
+          const delayMs = retryAfterSec > 0 ? Math.min(5000, retryAfterSec * 1000) : 500 + Math.random() * 250;
+          await new Promise((r) => setTimeout(r, delayMs));
+          continue;
+        }
+
+        return {
+          url: targetUrl,
+          strategy,
+          measuredAt: new Date().toISOString(),
+          lab: null,
+          field: parseFieldMetrics(undefined, undefined),
+          bottlenecks: [],
+          quotaExhausted: res.status === 429,
+          error: `PageSpeed API HTTP ${res.status}: ${body.slice(0, 200)}`,
+        };
+      }
+
+      const data = (await res.json()) as Record<string, unknown>;
+      const lr = (data.lighthouseResult ?? {}) as Record<string, unknown>;
+      const categories = (lr.categories ?? {}) as Record<string, { score?: number }>;
+      const audits = (lr.audits ?? {}) as Record<string, Record<string, unknown>>;
+
+      const numVal = (auditId: string): number | null => {
+        const val = audits[auditId]?.numericValue;
+        return typeof val === 'number' ? Math.round(val * 1000) / 1000 : null;
+      };
+
+      const perfScoreRaw = categories.performance?.score;
+      const lab: LabPerformanceMetrics = {
+        lighthouseScore: typeof perfScoreRaw === 'number' ? Math.round(perfScoreRaw * 100) : null,
+        lcpMs: numVal('largest-contentful-paint'),
+        cls: numVal('cumulative-layout-shift'),
+        fcpMs: numVal('first-contentful-paint'),
+        ttfbMs: numVal('server-response-time'),
+        speedIndexMs: numVal('speed-index'),
+        tbtMs: numVal('total-blocking-time'),
+      };
+
+      const field = parseFieldMetrics(
+        data.loadingExperience as Record<string, unknown> | undefined,
+        data.originLoadingExperience as Record<string, unknown> | undefined,
+      );
+
+      const bottlenecks = extractBottlenecks(audits);
+      const result: PageSpeedSampleResult = {
+        url: targetUrl,
+        strategy,
+        measuredAt: new Date().toISOString(),
+        lab,
+        field,
+        bottlenecks,
+      };
+      psiCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, result });
+      return result;
+    } catch (err) {
+      if (attempt < maxAttempts - 1) {
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
       return {
         url: targetUrl,
         strategy,
@@ -230,57 +349,20 @@ export async function fetchPageSpeedSample(
         lab: null,
         field: parseFieldMetrics(undefined, undefined),
         bottlenecks: [],
-        error: `PageSpeed API HTTP ${res.status}: ${body.slice(0, 200)}`,
+        error: (err as Error).message,
       };
     }
-
-    const data = (await res.json()) as Record<string, unknown>;
-    const lr = (data.lighthouseResult ?? {}) as Record<string, unknown>;
-    const categories = (lr.categories ?? {}) as Record<string, { score?: number }>;
-    const audits = (lr.audits ?? {}) as Record<string, Record<string, unknown>>;
-
-    const numVal = (auditId: string): number | null => {
-      const val = audits[auditId]?.numericValue;
-      return typeof val === 'number' ? Math.round(val * 1000) / 1000 : null;
-    };
-
-    const perfScoreRaw = categories.performance?.score;
-    const lab: LabPerformanceMetrics = {
-      lighthouseScore: typeof perfScoreRaw === 'number' ? Math.round(perfScoreRaw * 100) : null,
-      lcpMs: numVal('largest-contentful-paint'),
-      cls: numVal('cumulative-layout-shift'),
-      fcpMs: numVal('first-contentful-paint'),
-      ttfbMs: numVal('server-response-time'),
-      speedIndexMs: numVal('speed-index'),
-      tbtMs: numVal('total-blocking-time'),
-    };
-
-    const field = parseFieldMetrics(
-      data.loadingExperience as Record<string, unknown> | undefined,
-      data.originLoadingExperience as Record<string, unknown> | undefined,
-    );
-
-    const bottlenecks = extractBottlenecks(audits);
-
-    return {
-      url: targetUrl,
-      strategy,
-      measuredAt: new Date().toISOString(),
-      lab,
-      field,
-      bottlenecks,
-    };
-  } catch (err) {
-    return {
-      url: targetUrl,
-      strategy,
-      measuredAt: new Date().toISOString(),
-      lab: null,
-      field: parseFieldMetrics(undefined, undefined),
-      bottlenecks: [],
-      error: (err as Error).message,
-    };
   }
+
+  return {
+    url: targetUrl,
+    strategy,
+    measuredAt: new Date().toISOString(),
+    lab: null,
+    field: parseFieldMetrics(undefined, undefined),
+    bottlenecks: [],
+    error: 'PageSpeed sample exhausted retry budget.',
+  };
 }
 
 export async function runSpeedAnalysis(params: {
@@ -290,11 +372,13 @@ export async function runSpeedAnalysis(params: {
   apiKey?: string;
   enabled?: boolean;
   fetchImpl?: typeof fetch;
+  bypassCache?: boolean;
 }): Promise<SpeedEngineReport> {
   if (params.enabled === false) {
     return {
       available: false,
       unavailableReason: 'Website speed measurement was disabled in audit configuration.',
+      requestsAttempted: 0,
       thresholdsVersion: CWV_THRESHOLDS_VERSION,
       samples: [],
       summary: {
@@ -310,16 +394,26 @@ export async function runSpeedAnalysis(params: {
     };
   }
 
-  const sampleUrls = selectSpeedSampleUrls(params.seedUrl, params.pages, params.sampleSize ?? 3);
+  const budget = Math.min(params.sampleSize ?? 3, 10);
+  const sampleUrls = selectSpeedSampleUrls(params.seedUrl, params.pages, budget);
   const samples: PageSpeedSampleResult[] = [];
+  let requestsAttempted = 0;
+  let quotaExhausted = false;
 
-  // Measure primary URL on both mobile and desktop, remaining samples on mobile
   for (let i = 0; i < sampleUrls.length; i++) {
     const url = sampleUrls[i]!;
-    samples.push(await fetchPageSpeedSample(url, 'mobile', params.apiKey, params.fetchImpl));
-    if (i === 0) {
-      samples.push(await fetchPageSpeedSample(url, 'desktop', params.apiKey, params.fetchImpl));
+    const strategies: DeviceProfile[] = i === 0 ? ['mobile', 'desktop'] : ['mobile'];
+
+    for (const strategy of strategies) {
+      requestsAttempted++;
+      const res = await fetchPageSpeedSample(url, strategy, params.apiKey, params.fetchImpl, params.bypassCache);
+      samples.push(res);
+      if (res.quotaExhausted) {
+        quotaExhausted = true;
+        break;
+      }
     }
+    if (quotaExhausted) break;
   }
 
   const validSamples = samples.filter((s) => s.lab !== null || s.field.available);
@@ -328,6 +422,8 @@ export async function runSpeedAnalysis(params: {
     return {
       available: false,
       unavailableReason: errors[0] ?? 'PageSpeed Insights measurements unavailable.',
+      quotaExhausted,
+      requestsAttempted,
       thresholdsVersion: CWV_THRESHOLDS_VERSION,
       samples,
       summary: {
@@ -386,6 +482,7 @@ export async function runSpeedAnalysis(params: {
         description: rule.description,
         severity: effectiveLcp > CWV_THRESHOLDS.lcpPoorMs ? 'Critical' : 'High',
         confidence: 'HIGH',
+        provenance: 'provider_reported',
         confidenceExplanation: isField
           ? `Measured from CrUX 75th percentile (${sample.field.level}-level, ${sample.strategy}).`
           : `Measured from Lighthouse lab run (${sample.strategy}; CrUX field data unavailable).`,
@@ -417,6 +514,7 @@ export async function runSpeedAnalysis(params: {
         description: rule.description,
         severity: 'High',
         confidence: isInp ? 'HIGH' : 'MEDIUM',
+        provenance: 'provider_reported',
         confidenceExplanation: isInp
           ? `Measured from CrUX p75 INP (${sample.strategy}).`
           : `Measured via Lighthouse Total Blocking Time (${sample.strategy} lab proxy for responsiveness).`,
@@ -450,6 +548,7 @@ export async function runSpeedAnalysis(params: {
         description: rule.description,
         severity: effectiveCls > CWV_THRESHOLDS.clsPoor ? 'High' : 'Medium',
         confidence: 'HIGH',
+        provenance: 'provider_reported',
         confidenceExplanation: isField ? 'CrUX p75 CLS measurement.' : 'Lighthouse lab CLS measurement.',
         detectionMethod: isField ? 'CrUX Field p75' : 'Lighthouse Lab Audit',
         source: 'Google PageSpeed Insights v5',
@@ -478,6 +577,7 @@ export async function runSpeedAnalysis(params: {
         description: rule.description,
         severity: 'Medium',
         confidence: 'HIGH',
+        provenance: 'provider_reported',
         confidenceExplanation: 'Measured server response time from PageSpeed Insights.',
         detectionMethod: 'PageSpeed TTFB',
         source: 'Google PageSpeed Insights v5',
@@ -497,6 +597,8 @@ export async function runSpeedAnalysis(params: {
 
   return {
     available: true,
+    quotaExhausted,
+    requestsAttempted,
     thresholdsVersion: CWV_THRESHOLDS_VERSION,
     samples,
     summary: {

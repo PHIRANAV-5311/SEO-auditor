@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   Activity,
@@ -12,11 +12,22 @@ import {
   ShieldAlert,
   XCircle,
 } from 'lucide-react';
-import type { AuditProgressEvent, CrawlCoverageSummary, ScoreProjectionResult } from '@seo-auditor/shared';
+import type {
+  AuditProgressEvent,
+  AuditTelemetryResponse,
+  CrawlCoverageSummary,
+  CrawlerTopologyRoute,
+  ScoreProjectionResult,
+} from '@seo-auditor/shared';
 import { API_BASE_URL, apiFetch } from '@/lib/api';
+import { createEmptyTopology, mergeTelemetryEvent } from '@/lib/telemetry';
 import { ScoreGauge } from '@/components/ScoreGauge';
+import { ScoreReveal } from '@/components/ScoreReveal';
 import { PillarCards, type PillarRow } from '@/components/PillarCards';
 import { CrawlCoveragePanel } from '@/components/CrawlCoveragePanel';
+import { EarthRadar } from '@/components/EarthRadar';
+import { CrawlerNetwork } from '@/components/CrawlerNetwork';
+import { RouteTelemetry } from '@/components/RouteTelemetry';
 import { RecommendationsPanel, type RecommendationRow } from '@/components/RecommendationsPanel';
 import { EvidenceViewer, type FindingWithEvidence } from '@/components/EvidenceViewer';
 import { ProjectionPanel } from '@/components/ProjectionPanel';
@@ -120,10 +131,15 @@ interface AuditResultsResponse {
 export default function AuditDashboardPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const detailsSectionRef = useRef<HTMLDivElement | null>(null);
   const [results, setResults] = useState<AuditResultsResponse | null>(null);
   const [findings, setFindings] = useState<FindingWithEvidence[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [comparison, setComparison] = useState<HistoryComparison | null>(null);
+  const [telemetry, setTelemetry] = useState<AuditTelemetryResponse | null>(null);
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [selectedNodeUrl, setSelectedNodeUrl] = useState<string | null>(null);
+  const [recentArrivalId, setRecentArrivalId] = useState<string | null>(null);
   const [events, setEvents] = useState<AuditProgressEvent[]>([]);
   const [activeTab, setActiveTab] = useState<'overview' | 'evidence' | 'aeo' | 'speed'>('overview');
   const [error, setError] = useState<string | null>(null);
@@ -135,13 +151,16 @@ export default function AuditDashboardPage() {
       setResults(res);
 
       if (res.audit.status === 'completed') {
-        const [fRes, hRes] = await Promise.all([
-          apiFetch<{ findings: FindingWithEvidence[] }>(`/api/audits/${id}/findings?limit=200`),
-          apiFetch<{ history: HistoryEntry[]; comparison: HistoryComparison | null }>(`/api/audits/${id}/history`),
-        ]);
+        const fRes = await apiFetch<{ findings: FindingWithEvidence[] }>(`/api/audits/${id}/findings?limit=200`);
         setFindings(fRes.findings);
+        const hRes = await apiFetch<{ history: HistoryEntry[]; comparison: HistoryComparison | null }>(`/api/audits/${id}/history`);
         setHistory(hRes.history);
         setComparison(hRes.comparison);
+      }
+
+      const telRes = await apiFetch<AuditTelemetryResponse>(`/api/audits/${id}/telemetry`).catch(() => null);
+      if (telRes && (telRes.routes.length > 0 || telRes.nodes.length > 0)) {
+        setTelemetry(telRes);
       }
     } catch (err) {
       setError((err as Error).message);
@@ -173,6 +192,20 @@ export default function AuditDashboardPage() {
         setEvents((prev) => {
           if (prev.some((p) => p.id === parsed.id)) return prev;
           return [...prev, parsed];
+        });
+        setTelemetry((prev) => {
+          const base =
+            prev ??
+            createEmptyTopology(
+              parsed.auditId,
+              parsed.telemetry?.sourceUrl ?? 'https://localhost',
+              parsed.stage,
+            );
+          const merged = mergeTelemetryEvent(base, parsed);
+          if (merged.addedRouteId) {
+            setRecentArrivalId(merged.addedRouteId);
+          }
+          return merged.next;
         });
         if (['completed', 'failed', 'cancelled'].includes(parsed.stage)) {
           loadData();
@@ -206,6 +239,55 @@ export default function AuditDashboardPage() {
     loadData();
   };
 
+  const activeTopology: AuditTelemetryResponse = useMemo(() => {
+    if (telemetry) return telemetry;
+    const targetUrl = results?.audit.targetUrl ?? '';
+    let origin = targetUrl;
+    try {
+      if (targetUrl) origin = new URL(targetUrl).origin;
+    } catch {
+      // keep raw string fallback
+    }
+    return createEmptyTopology(
+      results?.audit.id ?? id,
+      origin,
+      results?.audit.status ?? 'initializing',
+    );
+  }, [telemetry, results?.audit.id, results?.audit.targetUrl, results?.audit.status, id]);
+
+  const issueCounts = useMemo(() => {
+    let critical = 0;
+    let high = 0;
+    let medium = 0;
+    for (const f of findings) {
+      if (f.severity === 'Critical') critical++;
+      else if (f.severity === 'High') high++;
+      else if (f.severity === 'Medium') medium++;
+    }
+    return {
+      critical,
+      high,
+      medium,
+      passedChecks: results?.crawlSession?.coverageJson?.detailed?.htmlAnalysis.analyzedHtmlPages ?? 0,
+    };
+  }, [findings, results?.crawlSession]);
+
+  const handleSelectRoute = useCallback((route: CrawlerTopologyRoute, focusUrl?: string) => {
+    setSelectedRouteId(route.id);
+    setSelectedNodeUrl(focusUrl ?? route.destinationUrl);
+  }, []);
+
+  const highlightedRouteIds = useMemo(() => {
+    if (!selectedNodeUrl) return undefined;
+    const set = new Set<string>();
+    for (const r of activeTopology.routes) {
+      if (r.sourceUrl === selectedNodeUrl || r.destinationUrl === selectedNodeUrl) {
+        set.add(r.id);
+      }
+    }
+    return set;
+  }, [activeTopology.routes, selectedNodeUrl]);
+
   if (error) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-16">
@@ -232,7 +314,7 @@ export default function AuditDashboardPage() {
   const latestEvent = events[events.length - 1];
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 space-y-6">
+    <div className="mx-auto max-w-7xl overflow-x-hidden px-4 py-8 sm:px-6 space-y-6">
       {/* Header */}
       <div className="glass-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -301,8 +383,8 @@ export default function AuditDashboardPage() {
               </span>
             )}
           </div>
-          <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 text-xs">
-            {events.map((ev) => (
+          <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1 text-xs">
+            {[...events].reverse().map((ev) => (
               <div key={ev.id} className="flex items-start justify-between gap-3 rounded-lg bg-white/[0.02] px-3 py-1.5">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[10px] uppercase text-[#00F0FF]">{ev.stage}</span>
@@ -326,14 +408,26 @@ export default function AuditDashboardPage() {
       {/* Results View once completed */}
       {overallScore && (
         <>
-          {/* Main Scorecard */}
+          {/* Cinematic SEONEXA Intelligence Core Score Reveal */}
+          <ScoreReveal
+            auditStatus={audit.status}
+            seoHealthScore={overallScore.seoHealthScore}
+            measurementCoverage={overallScore.measurementCoverage}
+            scoreStatus={overallScore.status}
+            suppressedReason={overallScore.suppressedReason}
+            rubricVersion={overallScore.rubricVersion}
+            aeoScore={overallScore.aeoReadinessScore}
+            pillars={pillarScores}
+            coverage={crawlSession?.coverageJson ?? null}
+            issueCounts={issueCounts}
+            onViewDetails={() => {
+              detailsSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }}
+          />
+
+          {/* Secondary Score Gauges + AI Visibility */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <div className="glass-card rounded-2xl p-6 flex items-center justify-around gap-4 lg:col-span-2">
-              <ScoreGauge
-                score={overallScore.seoHealthScore}
-                label="SEO Health Score"
-                subtitle={`${overallScore.status} · ${overallScore.measurementCoverage}% Coverage`}
-              />
+            <div className="glass-card rounded-2xl p-6 flex flex-wrap items-center justify-around gap-4 lg:col-span-2">
               <ScoreGauge
                 score={projection?.projectedScore ?? null}
                 label="Projected Score"
@@ -342,20 +436,20 @@ export default function AuditDashboardPage() {
                     ? `+${projection.expectedImprovement} pts modeled improvement`
                     : 'Run scenario projection'
                 }
-                accentColor="#39FF14"
+                accentColor="#32E5A0"
               />
               <ScoreGauge
                 score={overallScore.aeoReadinessScore}
                 label="AEO Readiness"
                 subtitle="Independent AI Search Rubric"
-                accentColor="#00F0FF"
+                accentColor="#A77AFF"
               />
             </div>
 
             <div className="glass-card rounded-2xl p-5 flex flex-col justify-between">
               <div>
-                <div className="flex items-center gap-2 text-xs font-medium text-[#00F0FF]">
-                  <Bot className="h-4 w-4" />
+                <div className="flex items-center gap-2 text-xs font-medium text-[#00E6FF]">
+                  <Bot className="h-4 w-4" aria-hidden="true" />
                   AI Citation Visibility
                 </div>
                 <p className="mt-2 text-sm font-medium text-white">
@@ -392,7 +486,37 @@ export default function AuditDashboardPage() {
 
           {/* Crawl Coverage */}
           <CrawlCoveragePanel coverage={crawlSession?.coverageJson ?? null} />
+        </>
+      )}
 
+      {/* Visual Intelligence Command Center: Earth Radar, Crawler Network, and Route Telemetry */}
+      <div className="space-y-6">
+        <EarthRadar
+          telemetry={activeTopology}
+          isRunning={isRunning}
+          selectedRouteId={selectedRouteId}
+          onSelectRoute={handleSelectRoute}
+          highlightedRouteIds={highlightedRouteIds}
+        />
+
+        <CrawlerNetwork
+          telemetry={activeTopology}
+          selectedNodeUrl={selectedNodeUrl}
+          onSelectNodeUrl={(url) => setSelectedNodeUrl(url)}
+          onSelectRoute={handleSelectRoute}
+          isRunning={isRunning}
+        />
+
+        <RouteTelemetry
+          telemetry={activeTopology}
+          selectedRouteId={selectedRouteId}
+          onSelectRoute={handleSelectRoute}
+          recentArrivalId={recentArrivalId}
+        />
+      </div>
+
+      {overallScore && (
+        <div ref={detailsSectionRef} className="space-y-6">
           {/* Section Navigation Tabs */}
           <div className="flex flex-wrap gap-2 border-b border-white/10 pb-2">
             {[
@@ -544,7 +668,7 @@ export default function AuditDashboardPage() {
               )}
             </div>
           )}
-        </>
+        </div>
       )}
     </div>
   );

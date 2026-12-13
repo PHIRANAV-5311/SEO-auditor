@@ -1,10 +1,23 @@
+import type {
+  LinkVerificationStatus,
+  ResourceType,
+  StatusSource,
+} from '@seo-auditor/shared';
 import type { ExtractedHtmlData } from '@seo-auditor/crawler';
 import type { RawVsRenderedDiff } from '@seo-auditor/renderer';
 
 export interface CrawledPageRecord {
   url: string;
   finalUrl: string;
-  statusCode: number;
+  httpMethod?: 'GET' | 'HEAD';
+  statusCode: number; // 0 if no genuine HTTP response was received
+  statusSource?: StatusSource;
+  receivedHttpResponse?: boolean;
+  networkErrorCode?: string;
+  errorMessage?: string;
+  proxyInfo?: string;
+  resourceType?: ResourceType;
+  verificationStatus?: LinkVerificationStatus;
   contentType: string;
   headers: Record<string, string>;
   responseTimeMs: number;
@@ -29,4 +42,9 @@ export interface CrawledPageRecord {
 
 export function getEffectiveExtracted(page: CrawledPageRecord): ExtractedHtmlData | null {
   return page.renderedExtracted ?? page.rawExtracted;
+}
+
+export function isEligibleHtmlRecord(page: CrawledPageRecord): boolean {
+  const rType = page.resourceType ?? (/html/i.test(page.contentType) ? 'HTML_PAGE' : 'UNKNOWN');
+  return rType === 'HTML_PAGE';
 }

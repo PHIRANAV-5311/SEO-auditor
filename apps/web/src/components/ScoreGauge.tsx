@@ -26,12 +26,12 @@ export function ScoreGauge({
   const resolvedColor =
     accentColor ??
     (score === null
-      ? '#64748B'
+      ? '#92A8C4'
       : score >= 80
-        ? '#39FF14'
+        ? '#32E5A0'
         : score >= 55
-          ? '#00F0FF'
-          : '#FF00E5');
+          ? '#00E6FF'
+          : '#FF637F');
 
   return (
     <div className="flex flex-col items-center justify-center">

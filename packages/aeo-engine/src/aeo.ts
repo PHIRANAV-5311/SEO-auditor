@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   CRAWLER_REGISTRY,
   SCORING_RULES,
+  type AeoPageEvidence,
   type AeoScoreBreakdown,
   type NormalizedFinding,
 } from '@seo-auditor/shared';
@@ -10,7 +11,7 @@ import {
   type RobotsEvaluationResult,
   type SsrfValidationOptions,
 } from '@seo-auditor/crawler';
-import { getEffectiveExtracted, type CrawledPageRecord } from '@seo-auditor/seo-engine';
+import { getEffectiveExtracted, isEligibleHtmlRecord, type CrawledPageRecord } from '@seo-auditor/seo-engine';
 
 export interface LlmsTxtInspection {
   url: string;
@@ -43,15 +44,15 @@ export async function inspectLlmsTxt(
   const llmsUrl = `${seedOrigin}/llms.txt`;
   try {
     const res = await safeHttpFetch(llmsUrl, { timeoutMs: 8000, maxBytes: 512 * 1024, ssrfOptions });
-    if (res.statusCode !== 200 || !res.bodyText.trim()) {
+    if (!res.receivedHttpResponse || res.statusCode !== 200 || !res.bodyText.trim()) {
       return {
         url: llmsUrl,
         exists: false,
-        statusCode: res.statusCode,
+        statusCode: res.receivedHttpResponse ? res.statusCode : null,
         hasMarkdownHeadings: false,
         referencedUrlsCount: 0,
         brokenReferencedUrls: [],
-        note: `No active /llms.txt detected (HTTP ${res.statusCode}). Treating as informational readiness signal only.`,
+        note: `No active /llms.txt detected (HTTP ${res.receivedHttpResponse ? res.statusCode : 'network_error'}). Treating as informational readiness signal only.`,
       };
     }
 
@@ -63,10 +64,17 @@ export async function inspectLlmsTxt(
 
     for (const ref of uniqueRefs) {
       try {
-        const check = await safeHttpFetch(ref, { timeoutMs: 5000, maxBytes: 256 * 1024, ssrfOptions });
-        if (check.statusCode >= 400) brokenReferencedUrls.push(ref);
+        const check = await safeHttpFetch(ref, {
+          method: 'HEAD',
+          timeoutMs: 5000,
+          skipBodyOnNonText: true,
+          ssrfOptions,
+        });
+        if (check.receivedHttpResponse && (check.statusCode === 404 || check.statusCode === 410)) {
+          brokenReferencedUrls.push(ref);
+        }
       } catch {
-        brokenReferencedUrls.push(ref);
+        // ignore unverified network error on reference link
       }
     }
 
@@ -135,6 +143,7 @@ export function analyzeAeoReadiness(params: {
       description: rule.description,
       severity: 'High',
       confidence: 'HIGH',
+      provenance: 'directly_observed',
       confidenceExplanation: 'Directly evaluated from site robots.txt rules against documented AI search tokens.',
       detectionMethod: 'Robots.txt token matching',
       source: 'SEONEXA AEO Engine',
@@ -162,6 +171,7 @@ export function analyzeAeoReadiness(params: {
       description: rule.description,
       severity: 'Informational',
       confidence: 'HIGH',
+      provenance: 'directly_observed',
       confidenceExplanation: 'HTTP request to /llms.txt did not return HTTP 200.',
       detectionMethod: 'HTTP GET /llms.txt',
       source: 'SEONEXA AEO Engine',
@@ -177,7 +187,13 @@ export function analyzeAeoReadiness(params: {
     });
   }
 
-  const indexablePages = params.pages.filter((p) => p.statusCode === 200 && !p.robotsBlocked);
+  // Strictly filter to eligible HTML 200 pages (exclude PDFs, images, challenge pages)
+  const indexablePages = params.pages.filter((p) => {
+    if (!isEligibleHtmlRecord(p) || p.statusCode !== 200 || p.robotsBlocked) return false;
+    const ext = getEffectiveExtracted(p);
+    return Boolean(ext && !ext.isCloudflareChallengePage);
+  });
+
   const rawAccessibleRatio =
     indexablePages.length > 0
       ? indexablePages.filter((p) => (p.rawExtracted?.wordCount ?? 0) >= 50).length / indexablePages.length
@@ -214,20 +230,53 @@ export function analyzeAeoReadiness(params: {
   if (hasOrgOrWebsiteSchema) entityScore += 12;
   entityScore += Math.round(attrRatio * 8);
 
-  // 4. Content Extractability Heuristics (0-25 points) — explicitly marked as heuristic
+  // 4. Content Extractability Heuristics (0-25 points) with explicit per-page explanations
   let questionHeadingPages = 0;
   let factualNumericPages = 0;
   let selfContainedParaPages = 0;
+  const pageEvidence: AeoPageEvidence[] = [];
 
   for (const p of indexablePages) {
     const ext = getEffectiveExtracted(p);
     if (!ext) continue;
+    const hasSchema = ext.structuredData.some((s) => s.format === 'json-ld' && s.validJson);
+    const hasEntity = ext.structuredData.some((s) =>
+      s.types.some((t) => ['Organization', 'WebSite', 'LocalBusiness'].includes(t)),
+    );
+    const hasAttribution = Boolean(ext.authorText || ext.publishedDate || ext.modifiedDate);
     const hasQuestionHeading = ext.headings.some((h) =>
       /(\?$|^(what|how|why|when|where|who|which|can|does|is)\b)/i.test(h.text),
     );
+    const hasFactualNumbers = /\b\d+(\.\d+)?(%|ms|s|kb|mb|gb|\$|€)?\b/.test(ext.mainContentText);
+    const hasStructuredBody = ext.wordCount >= 120 && ext.headings.length >= 2;
+
     if (hasQuestionHeading) questionHeadingPages++;
-    if (/\b\d+(\.\d+)?(%|ms|s|kb|mb|gb|\$|€)?\b/.test(ext.mainContentText)) factualNumericPages++;
-    if (ext.wordCount >= 120 && ext.headings.length >= 2) selfContainedParaPages++;
+    if (hasFactualNumbers) factualNumericPages++;
+    if (hasStructuredBody) selfContainedParaPages++;
+
+    const explanations: string[] = [];
+    if (ext.wordCount < 50) explanations.push('Main-content extraction yielded minimal text (<50 words).');
+    if (!hasQuestionHeading) explanations.push('No question-style headings detected (heuristic signal).');
+    if (!hasFactualNumbers) explanations.push('No concrete numerical/contextual figures detected in main text.');
+    if (!hasAttribution) explanations.push('Missing explicit author or publish/modified date attribution.');
+    if (!hasSchema) explanations.push('No valid JSON-LD structured data detected on this page.');
+
+    const pageExtPts =
+      (hasQuestionHeading ? 8 : 0) + (hasFactualNumbers ? 9 : 0) + (hasStructuredBody ? 8 : 0);
+
+    if (pageEvidence.length < 50) {
+      pageEvidence.push({
+        url: p.url,
+        evaluated: true,
+        hasSchema,
+        hasEntityOrgOrWebsite: hasEntity,
+        hasAttribution,
+        hasQuestionHeading,
+        hasFactualNumbers,
+        extractabilityPoints: pageExtPts,
+        explanations,
+      });
+    }
   }
 
   const denom = Math.max(1, indexablePages.length);
@@ -241,24 +290,28 @@ export function analyzeAeoReadiness(params: {
   );
 
   const totalScore = Math.max(0, Math.min(100, techScore + sdScore + entityScore + extractabilityScore));
+  const isProvisionalSample = indexablePages.length > 0 && indexablePages.length < 5;
 
   return {
     scoreBreakdown: {
       score: totalScore,
-      confidence: indexablePages.length > 0 ? 'MEDIUM' : 'UNAVAILABLE',
+      confidence: indexablePages.length === 0 ? 'UNAVAILABLE' : 'MEDIUM',
+      evaluatedPagesCount: indexablePages.length,
+      isProvisionalSample,
       subscores: [
         {
           key: 'technical_accessibility',
           label: 'AI Technical Accessibility',
           score: techScore,
           maxScore: 30,
+          evaluatedPagesCount: indexablePages.length,
           confidence: 'HIGH',
           isHeuristic: false,
           details: [
             `Search-indexing bots allowed: ${searchIndexingAllowed.join(', ') || 'none'}`,
             `Search-indexing bots blocked: ${searchIndexingBlocked.join(', ') || 'none'}`,
             `Training bots allowed: ${trainingAllowed.length}, blocked: ${trainingBlocked.length}`,
-            `Raw-HTML accessible pages: ${Math.round(rawAccessibleRatio * 100)}%`,
+            `Raw-HTML accessible pages: ${Math.round(rawAccessibleRatio * 100)}% (${indexablePages.length} HTML pages evaluated)`,
             params.llmsTxt.exists ? '/llms.txt present (informational signal)' : '/llms.txt absent (optional)',
           ],
         },
@@ -267,10 +320,11 @@ export function analyzeAeoReadiness(params: {
           label: 'Structured Data Readiness',
           score: sdScore,
           maxScore: 25,
+          evaluatedPagesCount: indexablePages.length,
           confidence: 'HIGH',
           isHeuristic: false,
           details: [
-            `${pagesWithValidJsonLd.length} of ${indexablePages.length} indexable pages include valid JSON-LD.`,
+            `${pagesWithValidJsonLd.length} of ${indexablePages.length} eligible HTML pages include valid JSON-LD.`,
           ],
         },
         {
@@ -278,6 +332,7 @@ export function analyzeAeoReadiness(params: {
           label: 'Entity & Attribution Clarity',
           score: entityScore,
           maxScore: 20,
+          evaluatedPagesCount: indexablePages.length,
           confidence: 'MEDIUM',
           isHeuristic: true,
           details: [
@@ -290,17 +345,18 @@ export function analyzeAeoReadiness(params: {
           label: 'Content Extractability (Heuristic)',
           score: extractabilityScore,
           maxScore: 25,
+          evaluatedPagesCount: indexablePages.length,
           confidence: 'MEDIUM',
           isHeuristic: true,
           details: [
-            `Heuristic signal: ${questionHeadingPages}/${indexablePages.length} pages use question-style headings.`,
-            `Heuristic signal: ${factualNumericPages}/${indexablePages.length} pages contain concrete numerical/factual context.`,
-            'Note: Question-based headings and answer-first formatting are heuristic signals, not proven ranking guarantees.',
+            `Heuristic signal: ${questionHeadingPages}/${indexablePages.length} HTML pages use question-style headings.`,
+            `Heuristic signal: ${factualNumericPages}/${indexablePages.length} HTML pages contain concrete numerical/factual context.`,
+            'Note: Question-based headings, first-sentence answers, and /llms.txt are heuristic signals, not proven AI ranking factors.',
           ],
         },
       ],
-      methodologyNote:
-        'AEO Readiness Score combines measured AI crawler access and JSON-LD presence with clearly labeled content extractability heuristics.',
+      pageEvidence,
+      methodologyNote: `Evaluated across ${indexablePages.length} eligible HTML page(s)${isProvisionalSample ? ' (provisional small sample)' : ''}. Technical accessibility is measured separately from heuristic extractability signals.`,
       disclaimer:
         'Internal SEONEXA AEO Readiness rubric (0-100). Not an official score from Google, OpenAI, Anthropic, or Perplexity, and does not guarantee AI citations.',
     },

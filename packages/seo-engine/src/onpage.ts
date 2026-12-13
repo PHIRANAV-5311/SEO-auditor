@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { SCORING_RULES, type NormalizedFinding } from '@seo-auditor/shared';
-import { getEffectiveExtracted, type CrawledPageRecord } from './types.js';
+import { getEffectiveExtracted, isEligibleHtmlRecord, type CrawledPageRecord } from './types.js';
 import { isNoindexDirective } from './technical.js';
 
 const GENERIC_ANCHORS = new Set([
@@ -78,6 +78,7 @@ function makeOnPageFinding(
     description: rule.description,
     severity: rule.severity,
     confidence: 'HIGH',
+    provenance: 'directly_observed',
     confidenceExplanation: 'Directly verified in parsed HTML/rendered DOM elements.',
     detectionMethod: 'DOM element and content extraction',
     source: 'SEONEXA On-Page Analyzer',
@@ -92,10 +93,12 @@ function makeOnPageFinding(
 
 export interface OnPageSummary {
   pagesAnalyzed: number;
+  skippedNonHtmlCount: number;
   missingTitles: number;
   duplicateTitleGroups: number;
   missingDescriptions: number;
   missingH1Count: number;
+  multipleH1Count: number;
   imagesMissingAltCount: number;
   nearDuplicatePairs: Array<{ urlA: string; urlB: string; similarity: number }>;
   averageReadabilityScore: number | null;
@@ -111,21 +114,27 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
   const readabilityScores: number[] = [];
 
   let pagesAnalyzed = 0;
+  let skippedNonHtmlCount = 0;
   let missingTitles = 0;
   let missingDescriptions = 0;
   let missingH1Count = 0;
+  let multipleH1Count = 0;
   let imagesMissingAltCount = 0;
 
   for (const page of pages) {
+    if (!isEligibleHtmlRecord(page)) {
+      skippedNonHtmlCount++;
+      continue;
+    }
     if (page.statusCode !== 200 || page.robotsBlocked) continue;
     const ext = getEffectiveExtracted(page);
-    if (!ext) continue;
+    if (!ext || ext.isCloudflareChallengePage) continue;
     const xRobots = page.headers['x-robots-tag'] ?? null;
     if (isNoindexDirective(ext.metaRobots, xRobots)) continue;
 
     pagesAnalyzed++;
 
-    // 1. Title check
+    // 1. Title check (missing/empty + multiple title elements)
     if (!ext.title || ext.title.trim().length === 0) {
       missingTitles++;
       findings.push(
@@ -156,7 +165,7 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
       );
     }
 
-    // 3. Heading structure check (H1 presence, multiple H1s, empty headings, skipped levels)
+    // 3. Heading structure check (separated Low Missing H1 vs Informational Multiple H1 vs Hierarchy)
     const emptyHeadings = ext.headings.filter((h) => h.text.length === 0);
     let hasSkippedLevel = false;
     for (let i = 1; i < ext.headings.length; i++) {
@@ -171,18 +180,32 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
     if (ext.h1Texts.length === 0) {
       missingH1Count++;
       findings.push(
-        makeOnPageFinding('ONPAGE_HEADING_STRUCTURE', page.url, {
+        makeOnPageFinding('ONPAGE_MISSING_H1', page.url, {
           url: page.url,
-          detectedValue: `0 H1 headings detected (total headings=${ext.headings.length})`,
-          expectedCondition: 'Include a clear H1 heading summarizing primary page topic',
+          detectedValue:
+            ext.hiddenH1Texts.length > 0
+              ? `0 visible H1s (${ext.hiddenH1Texts.length} hidden H1 element(s) found)`
+              : `0 H1 headings detected (total headings=${ext.headings.length})`,
+          expectedCondition: 'Include a visible semantic <h1> summarizing primary page topic',
         }),
       );
-    } else if (ext.h1Texts.length > 1 || emptyHeadings.length > 0 || hasSkippedLevel) {
+    } else if (ext.h1Texts.length > 1) {
+      multipleH1Count++;
+      findings.push(
+        makeOnPageFinding('ONPAGE_MULTIPLE_H1', page.url, {
+          url: page.url,
+          detectedValue: `${ext.h1Texts.length} visible H1 elements: ${ext.h1Texts.slice(0, 3).join(' | ')}`,
+          expectedCondition: 'Optional editorial review for single primary H1 clarity',
+        }),
+      );
+    }
+
+    if (emptyHeadings.length > 0 || hasSkippedLevel) {
       findings.push(
         makeOnPageFinding('ONPAGE_HEADING_STRUCTURE', page.url, {
           url: page.url,
-          detectedValue: `H1 count=${ext.h1Texts.length}, emptyHeadings=${emptyHeadings.length}, skippedLevels=${hasSkippedLevel}`,
-          expectedCondition: 'Logical heading hierarchy (single primary H1, non-empty nested H2-H6)',
+          detectedValue: `emptyHeadings=${emptyHeadings.length}, skippedLevels=${hasSkippedLevel}`,
+          expectedCondition: 'Non-empty nested heading hierarchy (H1 -> H2 -> H3)',
         }),
       );
     }
@@ -194,6 +217,7 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
         findings.push(
           makeOnPageFinding('ONPAGE_IMAGES_MISSING_ALT', page.url, {
             url: page.url,
+            targetUrl: img.resolvedSrc ?? img.src,
             detectedValue: `<img src="${img.src.slice(0, 120)}"> missing alt attribute`,
             expectedCondition: 'Provide descriptive alt text or alt="" for purely decorative images',
             htmlElement: `<img src="${img.src.slice(0, 120)}">`,
@@ -202,14 +226,15 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
       }
     }
 
-    // 5. Generic internal link anchor text
+    // 5. Generic internal link anchor text (ordinary internal HTTP links only)
     for (const link of ext.links) {
-      if (!link.isInternal) continue;
+      if (link.linkType !== 'internal_http') continue;
       const cleanAnchor = link.anchorText.toLowerCase();
       if (GENERIC_ANCHORS.has(cleanAnchor)) {
         findings.push(
           makeOnPageFinding('ONPAGE_GENERIC_ANCHORS', page.url, {
             url: page.url,
+            targetUrl: link.resolvedUrl ?? link.rawHref,
             detectedValue: `Generic anchor "${link.anchorText}" -> ${link.resolvedUrl ?? link.rawHref}`,
             expectedCondition: 'Use descriptive anchor text explaining the linked page',
             htmlElement: `<a href="${link.rawHref}">${link.anchorText}</a>`,
@@ -272,6 +297,7 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
             },
             {
               confidence: 'MEDIUM',
+              provenance: 'inferred',
               confidenceExplanation: 'Computed via 3-gram Jaccard similarity on extracted main content.',
             },
           ),
@@ -289,10 +315,12 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
     findings,
     summary: {
       pagesAnalyzed,
+      skippedNonHtmlCount,
       missingTitles,
       duplicateTitleGroups,
       missingDescriptions,
       missingH1Count,
+      multipleH1Count,
       imagesMissingAltCount,
       nearDuplicatePairs,
       averageReadabilityScore,
