@@ -3,7 +3,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/space-grotesk';
 import './globals.css';
 import { Providers } from '@/components/Providers';
-import { Navbar } from '@/components/Navbar';
+import { AppShell } from '@/components/AppShell';
 
 export const metadata: Metadata = {
   title: 'SEONEXA — Website SEO & AI Search Readiness Intelligence',
@@ -19,12 +19,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="min-h-screen antialiased selection:bg-[#00E6FF]/20 selection:text-[#00E6FF]">
+      <body className="min-h-screen antialiased selection:bg-[#00D9FF]/25 selection:text-[#00D9FF]">
         <Providers>
-          <div className="grid-backdrop min-h-screen flex flex-col">
-            <Navbar />
-            <main className="flex-1">{children}</main>
-          </div>
+          <AppShell>{children}</AppShell>
         </Providers>
       </body>
     </html>

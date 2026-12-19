@@ -1,9 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { ScoreProjectionResult } from '@seo-auditor/shared';
 import { apiFetch } from '@/lib/api';
+import { useTheme } from '@/components/Providers';
 import type { RecommendationRow } from './RecommendationsPanel';
 
 export function ProjectionPanel({
@@ -15,6 +16,7 @@ export function ProjectionPanel({
   initialProjection: ScoreProjectionResult | null;
   recommendations: RecommendationRow[];
 }) {
+  const { palette } = useTheme();
   const [selectedFamilies, setSelectedFamilies] = useState<string[]>(
     initialProjection?.selectedIssueFamilies ?? recommendations.slice(0, 5).map((r) => r.issueFamily),
   );
@@ -44,74 +46,73 @@ export function ProjectionPanel({
   if (!projection) return null;
 
   const chartData = [
-    { name: 'Current Measured', score: projection.currentScore ?? 0 },
-    { name: 'Projected Scenario', score: projection.projectedScore ?? 0 },
+    { name: 'Current Measured', score: projection.currentScore ?? 0, color: palette.blue },
+    { name: 'Projected Scenario', score: projection.projectedScore ?? 0, color: palette.green },
   ];
 
   return (
-    <div className="glass-card rounded-2xl p-5">
+    <div className="seonexa-card seonexa-card-interactive rounded-2xl p-5 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h3 className="font-display text-base font-semibold text-white">Scenario-Based Score Projection</h3>
-          <p className="text-xs text-[#00F0FF] mt-0.5">{projection.label}</p>
-          <p className="text-xs text-slate-400 mt-1 max-w-2xl">{projection.disclaimer}</p>
+          <h3 className="font-display text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+            Scenario-Based Score Projection
+          </h3>
+          <p className="text-xs mt-0.5" style={{ color: palette.cyan }}>{projection.label}</p>
+          <p className="text-xs mt-1 max-w-2xl" style={{ color: 'var(--text-secondary)' }}>{projection.disclaimer}</p>
         </div>
         <div className="text-right">
-          <div className="text-xs text-slate-400">Expected Improvement</div>
-          <div className="font-display text-2xl font-bold text-[#39FF14]">
-            +{projection.expectedImprovement} pts
+          <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>Expected Improvement</div>
+          <div className="font-display text-2xl font-bold tabular-nums" style={{ color: palette.green }}>
+            {projection.expectedImprovement > 0 ? `+${projection.expectedImprovement} pts` : `${projection.expectedImprovement} pts`}
           </div>
-          <div className="text-[11px] text-slate-400">
-            {loading ? 'Recalculating rubric...' : `${projection.remainingIssueCount} issue families remaining`}
-          </div>
+          {loading && <div className="text-[10px]" style={{ color: palette.cyan }}>Recalculating...</div>}
         </div>
       </div>
 
-      <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="h-56 w-full rounded-xl border border-white/10 bg-black/30 p-3">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 items-center">
+        <div className="h-44 seonexa-subcard rounded-xl p-3">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
-              <XAxis dataKey="name" stroke="#94a3b8" fontSize={12} />
-              <YAxis domain={[0, 100]} stroke="#94a3b8" fontSize={12} />
+              <CartesianGrid strokeDasharray="3 3" stroke={palette.border} strokeOpacity={0.45} />
+              <XAxis dataKey="name" stroke={palette.textSecondary} tick={{ fill: palette.textSecondary, fontSize: 11 }} />
+              <YAxis domain={[0, 100]} stroke={palette.textSecondary} tick={{ fill: palette.textSecondary, fontSize: 11 }} />
               <Tooltip
-                contentStyle={{ backgroundColor: '#111318', borderColor: 'rgba(255,255,255,0.15)', color: '#fff' }}
+                contentStyle={{
+                  backgroundColor: palette.surface,
+                  borderColor: palette.border,
+                  color: palette.textPrimary,
+                  borderRadius: '10px',
+                }}
               />
-              <Bar dataKey="score" fill="#00F0FF" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="score" radius={[8, 8, 0, 0]}>
+                {chartData.map((entry) => (
+                  <Cell key={entry.name} fill={entry.color} />
+                ))}
+              </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>
 
-        <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-          <div className="text-xs font-medium text-slate-300 mb-1">
-            Select fixes to simulate in the v4.0.0 scoring rubric:
-          </div>
-          {recommendations.slice(0, 10).map((rec) => {
-            const checked = selectedFamilies.includes(rec.issueFamily);
+        <div className="flex flex-wrap gap-2">
+          {recommendations.slice(0, 8).map((r) => {
+            const active = selectedFamilies.includes(r.issueFamily);
             return (
-              <label
-                key={rec.issueFamily}
-                className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 text-xs cursor-pointer hover:bg-white/[0.04]"
+              <button
+                key={r.issueFamily}
+                type="button"
+                onClick={() => toggleFamily(r.issueFamily)}
+                className="rounded-lg border px-2.5 py-1.5 text-xs transition"
+                style={{
+                  borderColor: active ? palette.cyan : 'var(--border-subtle)',
+                  backgroundColor: active ? 'rgba(0,217,255,0.12)' : 'var(--bg-elevated)',
+                  color: active ? palette.cyan : 'var(--text-secondary)',
+                }}
               >
-                <span className="flex items-center gap-2 text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleFamily(rec.issueFamily)}
-                    className="accent-[#00F0FF]"
-                  />
-                  {rec.title}
-                </span>
-                <span className="text-[#39FF14] font-mono shrink-0">+{rec.expectedScoreImpact}</span>
-              </label>
+                {r.title}
+              </button>
             );
           })}
         </div>
-      </div>
-
-      <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-xs text-slate-400">
-        <strong className="text-slate-300">Ranking Projection Status: </strong>
-        {projection.rankingProjectionNote}
       </div>
     </div>
   );

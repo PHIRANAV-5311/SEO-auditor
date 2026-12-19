@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { FolderKanban, Settings as SettingsIcon } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useTheme } from '@/components/Providers';
 
 interface MeInfo {
   userId: string | null;
@@ -12,6 +14,7 @@ interface MeInfo {
 }
 
 export default function SettingsPage() {
+  const { palette } = useTheme();
   const [me, setMe] = useState<MeInfo | null>(null);
   const [projects, setProjects] = useState<Array<{ id: string; name: string; createdAt: string }>>([]);
   const [newProjectName, setNewProjectName] = useState('');
@@ -43,46 +46,59 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6 space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-white">Workspace Settings</h1>
-        <p className="text-xs text-slate-400">Account profile, organization isolation, and website projects.</p>
+    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 space-y-6">
+      <div className="flex items-center gap-2.5">
+        <SettingsIcon className="h-6 w-6" style={{ color: palette.cyan }} />
+        <div>
+          <h1 className="font-display text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
+            Workspace Settings &amp; Projects
+          </h1>
+          <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+            Account profile, organization data isolation, and website project buckets.
+          </p>
+        </div>
       </div>
 
-      <div className="glass-card rounded-2xl p-5 text-xs space-y-2">
-        <div className="font-display text-sm font-semibold text-white">Session & Identity</div>
+      <div className="seonexa-card rounded-2xl p-5 text-xs space-y-2">
+        <div className="font-display text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+          Session &amp; Identity
+        </div>
         {me ? (
-          <div className="text-slate-300 space-y-1">
-            <div>Mode: {me.isGuest ? 'Guest Session (7-day retention)' : 'Registered Account'}</div>
-            <div>Organization ID: <span className="font-mono text-[#00F0FF]">{me.organizationId}</span></div>
-            {me.email && <div>Email: {me.email}</div>}
+          <div className="space-y-1" style={{ color: 'var(--text-secondary)' }}>
+            <div>Mode: <strong style={{ color: 'var(--text-primary)' }}>{me.isGuest ? 'Guest Session (7-day retention)' : 'Registered Account'}</strong></div>
+            <div>Organization ID: <span className="font-mono" style={{ color: palette.cyan }}>{me.organizationId}</span></div>
+            {me.email && <div>Email: <strong style={{ color: 'var(--text-primary)' }}>{me.email}</strong></div>}
           </div>
         ) : (
-          <div className="text-slate-400">No active session. Start an audit or sign in to create a workspace.</div>
+          <div style={{ color: 'var(--text-secondary)' }}>No active session. Start an audit or sign in to create a workspace.</div>
         )}
       </div>
 
       {me && (
-        <div className="glass-card rounded-2xl p-5 space-y-4">
-          <div className="font-display text-sm font-semibold text-white">Projects</div>
-          <form onSubmit={createProject} className="flex gap-2 text-xs">
+        <div id="projects" className="seonexa-card rounded-2xl p-5 space-y-4">
+          <div className="flex items-center gap-2 font-display text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+            <FolderKanban className="h-4 w-4" style={{ color: palette.violet }} />
+            Projects
+          </div>
+          <form onSubmit={createProject} className="flex flex-wrap gap-2 text-xs">
             <input
               type="text"
               placeholder="New project name"
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
-              className="flex-1 rounded-lg border border-white/10 bg-[#0A0A0A] px-3 py-2 text-white"
+              className="flex-1 min-w-[200px] rounded-lg border px-3 py-2"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}
             />
-            <button type="submit" className="rounded-lg bg-[#00F0FF] px-4 py-2 font-semibold text-[#0A0A0A]">
+            <button type="submit" className="seonexa-cta-gradient rounded-lg px-4 py-2 font-semibold">
               Create Project
             </button>
           </form>
 
           <div className="space-y-2 text-xs">
             {projects.map((p) => (
-              <div key={p.id} className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.02] px-4 py-2.5">
-                <span className="font-medium text-white">{p.name}</span>
-                <span className="font-mono text-slate-400">{p.id}</span>
+              <div key={p.id} className="seonexa-subcard flex items-center justify-between rounded-xl px-4 py-2.5">
+                <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{p.name}</span>
+                <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>{p.id}</span>
               </div>
             ))}
           </div>

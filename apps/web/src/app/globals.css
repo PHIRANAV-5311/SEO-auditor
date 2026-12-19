@@ -2,51 +2,53 @@
 
 :root,
 html.dark {
-  --bg-primary: #050a15;
-  --bg-surface: #0b1527;
-  --bg-surface-secondary: #101f35;
-  --bg-surface-glass: rgba(11, 21, 39, 0.84);
-  --border-subtle: #263b59;
-  --border-strong: rgba(0, 230, 255, 0.28);
-  --text-primary: #eaf4ff;
-  --text-secondary: #92a8c4;
-  --accent-cyan: #00e6ff;
-  --accent-blue: #438dff;
-  --accent-violet: #a77aff;
-  --accent-green: #32e5a0;
-  --accent-gold: #ffca72;
-  --accent-red: #ff637f;
-  --gauge-track: rgba(146, 168, 196, 0.16);
-  --grid-line: rgba(67, 141, 255, 0.065);
-  --card-shadow: 0 18px 42px -18px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(234, 244, 255, 0.05);
+  --bg-primary: #050A15;
+  --bg-secondary: #071326;
+  --bg-surface: #0A1930;
+  --bg-elevated: #0D203B;
+  --bg-surface-glass: rgba(10, 25, 48, 0.84);
+  --border-subtle: rgba(0, 217, 255, 0.22);
+  --border-strong: rgba(0, 217, 255, 0.45);
+  --text-primary: #F4F8FF;
+  --text-secondary: #91A5C2;
+  --accent-cyan: #00D9FF;
+  --accent-blue: #168BFF;
+  --accent-violet: #8657FF;
+  --accent-green: #16E6A0;
+  --accent-orange: #FFAA35;
+  --accent-red: #FF4D65;
+  --gauge-track: rgba(145, 165, 194, 0.16);
+  --grid-line: rgba(0, 217, 255, 0.045);
+  --card-shadow: 0 22px 48px -22px rgba(0, 0, 0, 0.86), inset 0 1px 0 rgba(244, 248, 255, 0.06);
 }
 
 html.light {
-  --bg-primary: #f3f7fc;
-  --bg-surface: #ffffff;
-  --bg-surface-secondary: #eaf1fa;
-  --bg-surface-glass: rgba(255, 255, 255, 0.94);
-  --border-subtle: #cbd9eb;
-  --border-strong: rgba(35, 105, 207, 0.28);
-  --text-primary: #12243d;
-  --text-secondary: #506783;
-  --accent-cyan: #007f9e;
-  --accent-blue: #2369cf;
-  --accent-violet: #7448c7;
-  --accent-green: #168453;
-  --accent-gold: #986000;
-  --accent-red: #c93656;
-  --gauge-track: rgba(18, 36, 61, 0.12);
-  --grid-line: rgba(35, 105, 207, 0.06);
-  --card-shadow: 0 14px 32px -16px rgba(18, 36, 61, 0.16), 0 2px 6px rgba(18, 36, 61, 0.05);
+  --bg-primary: #F3F7FC;
+  --bg-secondary: #EAF1FA;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F8FBFF;
+  --bg-surface-glass: rgba(255, 255, 255, 0.92);
+  --border-subtle: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(0, 127, 158, 0.36);
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --accent-cyan: #007F9E;
+  --accent-blue: #1D63D8;
+  --accent-violet: #6D3DF2;
+  --accent-green: #0E9F6E;
+  --accent-orange: #C26D00;
+  --accent-red: #D92D4B;
+  --gauge-track: rgba(15, 23, 42, 0.11);
+  --grid-line: rgba(29, 99, 216, 0.05);
+  --card-shadow: 0 16px 36px -18px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
 }
 
 html,
 body {
   background-color: var(--bg-primary);
   color: var(--text-primary);
-  font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
-  transition: background-color 180ms ease, color 180ms ease;
+  font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  transition: background-color 200ms ease, color 200ms ease;
 }
 
 .font-display {
@@ -57,166 +59,60 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.glass-card {
-  background: linear-gradient(155deg, var(--bg-surface), var(--bg-surface-secondary));
+.seonexa-card {
+  background: linear-gradient(155deg, var(--bg-surface), var(--bg-secondary));
   border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(14px);
   box-shadow: var(--card-shadow);
+  transition: border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
 }
 
-.glass-subcard {
-  background-color: var(--bg-surface-secondary);
+.seonexa-card-interactive:hover {
+  border-color: var(--border-strong);
+}
+
+.seonexa-subcard {
+  background-color: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
 }
 
-.grid-backdrop {
+html.light .seonexa-card {
+  background: linear-gradient(160deg, #FFFFFF, #F8FBFF);
+}
+
+html.light .seonexa-subcard {
+  background-color: #F3F7FC;
+}
+
+.seonexa-cta-gradient {
+  background: linear-gradient(135deg, #00D9FF 0%, #168BFF 100%);
+  color: #04101E;
+  box-shadow: 0 8px 26px -6px rgba(0, 217, 255, 0.45);
+}
+
+.seonexa-cta-gradient:hover {
+  filter: brightness(1.06);
+}
+
+.seonexa-grid-bg {
   background-color: var(--bg-primary);
   background-image:
-    radial-gradient(circle at 50% 0%, rgba(0, 230, 255, 0.07), transparent 55%),
+    radial-gradient(ellipse 85% 48% at 50% -5%, rgba(0, 217, 255, 0.085), transparent 62%),
+    radial-gradient(ellipse 52% 38% at 88% 12%, rgba(134, 87, 255, 0.065), transparent 60%),
     linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-  background-size: 100% 100%, 48px 48px, 48px 48px;
+  background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
 }
 
-html.light .grid-backdrop {
+html.light .seonexa-grid-bg {
   background-image:
-    radial-gradient(circle at 50% 0%, rgba(35, 105, 207, 0.06), transparent 55%),
+    radial-gradient(ellipse 85% 48% at 50% -5%, rgba(0, 127, 158, 0.065), transparent 62%),
+    radial-gradient(ellipse 52% 38% at 88% 12%, rgba(109, 61, 242, 0.045), transparent 60%),
     linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
 }
 
-/* Header adaptation across themes */
-header {
-  background-color: rgba(5, 10, 21, 0.88);
-  border-color: var(--border-subtle);
-}
-
-html.light header {
-  background-color: rgba(255, 255, 255, 0.92) !important;
-  border-color: var(--border-subtle) !important;
-}
-
-/* Light-theme readable overrides for utility classes used across existing routes */
-html.light .text-white {
-  color: #12243d !important;
-}
-
-html.light .text-slate-100,
-html.light .text-slate-200 {
-  color: #12243d !important;
-}
-
-html.light .text-slate-300 {
-  color: #2f4664 !important;
-}
-
-html.light .text-slate-400,
-html.light .text-slate-500 {
-  color: #506783 !important;
-}
-
-html.light .border-white\/10,
-html.light .border-white\/15 {
-  border-color: #cbd9eb !important;
-}
-
-html.light .divide-white\/10 > :not(:last-child) {
-  border-color: #cbd9eb !important;
-}
-
-html.light .bg-\[\#0A0A0A\],
-html.light .bg-\[\#0A0A0A\]\/80,
-html.light .bg-\[\#0A0A0A\]\/85,
-html.light .bg-\[\#050A15\],
-html.light .bg-\[\#0B1527\],
-html.light .bg-\[\#111318\],
-html.light .bg-black\/30 {
-  background-color: #ffffff !important;
-}
-
-html.light .bg-\[\#101F35\] {
-  background-color: #eaf1fa !important;
-}
-
-html.light .bg-white\/5,
-html.light .bg-white\/10,
-html.light .bg-white\/\[0\.02\],
-html.light .bg-white\/\[0\.03\] {
-  background-color: #eaf1fa !important;
-}
-
-html.light .hover\:bg-white\/5:hover,
-html.light .hover\:bg-white\/10:hover,
-html.light .hover\:bg-white\/\[0\.03\]:hover,
-html.light .hover\:bg-white\/\[0\.04\]:hover {
-  background-color: #dce7f6 !important;
-}
-
-html.light .text-\[\#00F0FF\],
-html.light .text-\[\#00E6FF\] {
-  color: #007f9e !important;
-}
-
-html.light .text-\[\#438DFF\] {
-  color: #2369cf !important;
-}
-
-html.light .text-\[\#A77AFF\] {
-  color: #7448c7 !important;
-}
-
-html.light .text-\[\#39FF14\],
-html.light .text-\[\#32E5A0\] {
-  color: #168453 !important;
-}
-
-html.light .text-\[\#FFCA72\],
-html.light .text-amber-300,
-html.light .text-amber-200 {
-  color: #986000 !important;
-}
-
-html.light .text-\[\#FF00E5\],
-html.light .text-\[\#FF637F\] {
-  color: #c93656 !important;
-}
-
-html.light .bg-\[\#00F0FF\],
-html.light .bg-\[\#00E6FF\] {
-  background-color: #007f9e !important;
-  color: #ffffff !important;
-}
-
-html.light .bg-\[\#00F0FF\] *,
-html.light .bg-\[\#00E6FF\] *,
-html.light button.bg-\[\#00F0FF\],
-html.light a.bg-\[\#00F0FF\],
-html.light button.bg-\[\#00E6FF\],
-html.light a.bg-\[\#00E6FF\] {
-  color: #ffffff !important;
-}
-
-/* Focus indicators for WCAG 2.2 AA keyboard navigation */
 :focus-visible {
   outline: 2px solid var(--accent-cyan);
   outline-offset: 2px;
-}
-
-@keyframes scanlineSweep {
-  0% {
-    transform: translateY(-100%);
-  }
-  100% {
-    transform: translateY(100%);
-  }
-}
-
-.command-scanline {
-  animation: scanlineSweep 7s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .command-scanline {
-    animation: none;
-  }
 }

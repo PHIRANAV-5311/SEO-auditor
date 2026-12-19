@@ -8,6 +8,8 @@ interface ScoreGaugeProps {
   subtitle?: string;
   accentColor?: string;
   size?: number;
+  textColor?: string;
+  trackColor?: string;
 }
 
 export function ScoreGauge({
@@ -15,9 +17,11 @@ export function ScoreGauge({
   label,
   subtitle,
   accentColor,
-  size = 152,
+  size = 128,
+  textColor,
+  trackColor,
 }: ScoreGaugeProps) {
-  const strokeWidth = 10;
+  const strokeWidth = size <= 115 ? 8 : 10;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const validScore = score !== null ? Math.max(0, Math.min(100, score)) : 0;
@@ -26,51 +30,58 @@ export function ScoreGauge({
   const resolvedColor =
     accentColor ??
     (score === null
-      ? '#92A8C4'
+      ? '#91A5C2'
       : score >= 80
-        ? '#32E5A0'
+        ? '#16E6A0'
         : score >= 55
-          ? '#00E6FF'
-          : '#FF637F');
+          ? '#00D9FF'
+          : '#FF4D65');
 
   return (
-    <div className="flex flex-col items-center justify-center">
+    <div className="flex flex-col items-center">
       <div className="relative" style={{ width: size, height: size }}>
-        <svg width={size} height={size} className="-rotate-90" role="img" aria-label={`${label}: ${score ?? 'Unavailable'}`}>
+        <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
           <circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke="var(--gauge-track, rgba(255,255,255,0.08))"
+            fill="none"
+            stroke={trackColor ?? 'var(--gauge-track)'}
             strokeWidth={strokeWidth}
-            fill="transparent"
           />
           {score !== null && (
             <motion.circle
               cx={size / 2}
               cy={size / 2}
               r={radius}
+              fill="none"
               stroke={resolvedColor}
               strokeWidth={strokeWidth}
               strokeLinecap="round"
-              fill="transparent"
               strokeDasharray={circumference}
               initial={{ strokeDashoffset: circumference }}
               animate={{ strokeDashoffset: offset }}
-              transition={{ duration: 0.85, ease: 'easeOut' }}
+              transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
+              style={{ filter: `drop-shadow(0 0 8px ${resolvedColor}55)` }}
             />
           )}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="font-display text-3xl font-bold text-white">
-            {score !== null ? Math.round(score) : 'N/A'}
+          <span
+            className="font-display text-2xl sm:text-3xl font-bold tabular-nums leading-none"
+            style={{ color: textColor ?? 'var(--text-primary)' }}
+          >
+            {score !== null ? Math.round(score) : '—'}
           </span>
-          <span className="text-[11px] uppercase tracking-wider text-slate-400">/ 100</span>
+          <span className="mt-0.5 text-[10px] font-medium" style={{ color: textColor ?? 'var(--text-secondary)' }}>
+            {label}
+          </span>
+          {subtitle && (
+            <span className="mt-0.5 text-[10px] font-mono font-semibold" style={{ color: resolvedColor }}>
+              {subtitle}
+            </span>
+          )}
         </div>
-      </div>
-      <div className="mt-2.5 text-center">
-        <div className="text-sm font-semibold text-white">{label}</div>
-        {subtitle && <div className="text-xs text-slate-400 mt-0.5">{subtitle}</div>}
       </div>
     </div>
   );

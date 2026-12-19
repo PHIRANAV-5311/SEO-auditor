@@ -3,8 +3,11 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
+import { useTheme } from '@/components/Providers';
+import { SeonexaCubeMark } from '@/components/SeonexaLogo';
 
 export default function LoginPage() {
+  const { palette } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -28,10 +31,13 @@ export default function LoginPage() {
 
   return (
     <div className="mx-auto max-w-md px-4 py-16">
-      <div className="glass-card rounded-2xl p-6 space-y-5">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">Sign in</h1>
-          <p className="text-xs text-slate-400 mt-1">Access persistent audit history, projects, and integrations.</p>
+      <div className="seonexa-card rounded-2xl p-6 space-y-5">
+        <div className="flex items-center gap-2.5">
+          <SeonexaCubeMark size={26} />
+          <div>
+            <h1 className="font-display text-xl font-bold" style={{ color: 'var(--text-primary)' }}>Sign in</h1>
+            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Access persistent audit history, projects, and integrations.</p>
+          </div>
         </div>
         <form onSubmit={handleSubmit} className="space-y-3 text-sm">
           <input
@@ -40,7 +46,8 @@ export default function LoginPage() {
             placeholder="Email address"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-xl border border-white/10 bg-[#0A0A0A] px-3.5 py-2.5 text-white"
+            className="w-full rounded-xl border px-3.5 py-2.5"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}
           />
           <input
             type="password"
@@ -48,24 +55,17 @@ export default function LoginPage() {
             placeholder="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-xl border border-white/10 bg-[#0A0A0A] px-3.5 py-2.5 text-white"
+            className="w-full rounded-xl border px-3.5 py-2.5"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}
           />
-          {error && <div className="text-xs text-[#FF00E5]">{error}</div>}
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-xl bg-[#00F0FF] py-2.5 font-semibold text-[#0A0A0A] hover:bg-[#00F0FF]/90 disabled:opacity-60"
-          >
+          {error && <div role="alert" className="text-xs" style={{ color: palette.red }}>{error}</div>}
+          <button type="submit" disabled={loading} className="seonexa-cta-gradient w-full rounded-xl py-2.5 font-semibold disabled:opacity-60">
             {loading ? 'Signing in...' : 'Sign in'}
           </button>
         </form>
-        <div className="flex items-center justify-between text-xs text-slate-400">
-          <Link href="/forgot-password" className="hover:text-[#00F0FF]">
-            Forgot password?
-          </Link>
-          <Link href="/register" className="text-[#00F0FF] hover:underline">
-            Create account
-          </Link>
+        <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-secondary)' }}>
+          <Link href="/forgot-password" className="hover:underline">Forgot password?</Link>
+          <Link href="/register" style={{ color: palette.cyan }} className="hover:underline">Create account</Link>
         </div>
       </div>
     </div>

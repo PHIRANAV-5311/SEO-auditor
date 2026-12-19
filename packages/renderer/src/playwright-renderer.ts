@@ -159,13 +159,38 @@ export class PlaywrightRenderer {
         });
       });
 
-      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+          break;
+        } catch (navErr) {
+          const msg = (navErr as Error).message || '';
+          const transient = /ERR_CONNECTION_REFUSED|ERR_CONNECTION_RESET|ERR_TIMED_OUT|ERR_EMPTY_RESPONSE/i.test(msg);
+          if (attempt === 0 && transient) {
+            consoleErrors.length = 0;
+            failedResources.length = 0;
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            continue;
+          }
+          throw navErr;
+        }
+      }
 
-      // Bounded hydration settle: wait at most 3s for networkidle or settle, never hang indefinitely
-      await Promise.race([
-        page.waitForLoadState('networkidle', { timeout: Math.min(4000, timeoutMs) }).catch(() => undefined),
-        new Promise((resolve) => setTimeout(resolve, 1500)),
-      ]);
+      // Wait boundedly for network idle so JS bundles & initial API calls settle on SPAs
+      await page.waitForLoadState('networkidle', { timeout: Math.min(18000, timeoutMs) }).catch(() => undefined);
+
+      // If an SPA mount container (#root, #app, #__next) is present, wait past short splash/preloader
+      // states (e.g. 20-30 char spinners) until real interactive content or headings mount
+      await page
+        .waitForFunction(
+          '(() => { const root = document.querySelector("#root, #app, #__next"); if (!root) return true; const textLen = (document.body && document.body.innerText ? document.body.innerText : "").trim().length; const semanticNodes = document.querySelectorAll("a, h1, h2, main, article").length; return textLen >= 120 && semanticNodes >= 1; })()',
+          undefined,
+          { timeout: Math.min(10000, Math.max(3000, timeoutMs - 2000)) },
+        )
+        .catch(() => undefined);
+
+      // Brief settle for async <head> / Helmet / JSON-LD mutations after preloader unmount
+      await new Promise((resolve) => setTimeout(resolve, 1000));
 
       const finalUrl = page.url();
       await validateAndResolveUrl(finalUrl, ssrfOptions);

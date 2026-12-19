@@ -44,7 +44,16 @@ export async function inspectLlmsTxt(
   const llmsUrl = `${seedOrigin}/llms.txt`;
   try {
     const res = await safeHttpFetch(llmsUrl, { timeoutMs: 8000, maxBytes: 512 * 1024, ssrfOptions });
-    if (!res.receivedHttpResponse || res.statusCode !== 200 || !res.bodyText.trim()) {
+    const bodyTrimmed = res.bodyText.trim();
+    const contentTypeLower = (res.contentType || '').toLowerCase();
+    const isHtmlFallback =
+      contentTypeLower.includes('text/html') ||
+      contentTypeLower.includes('application/xhtml+xml') ||
+      /^<!doctype\s+html/i.test(bodyTrimmed) ||
+      /^<html[\s>]/i.test(bodyTrimmed) ||
+      /^<head[\s>]/i.test(bodyTrimmed);
+
+    if (!res.receivedHttpResponse || res.statusCode !== 200 || !bodyTrimmed || isHtmlFallback) {
       return {
         url: llmsUrl,
         exists: false,
@@ -52,7 +61,9 @@ export async function inspectLlmsTxt(
         hasMarkdownHeadings: false,
         referencedUrlsCount: 0,
         brokenReferencedUrls: [],
-        note: `No active /llms.txt detected (HTTP ${res.receivedHttpResponse ? res.statusCode : 'network_error'}). Treating as informational readiness signal only.`,
+        note: isHtmlFallback
+          ? `HTTP ${res.statusCode} returned HTML SPA fallback (${res.contentType || 'html'}) instead of a plain-text /llms.txt file.`
+          : `No active /llms.txt detected (HTTP ${res.receivedHttpResponse ? res.statusCode : 'network_error'}). Treating as informational readiness signal only.`,
       };
     }
 

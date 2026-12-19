@@ -233,10 +233,18 @@ export async function executeAuditPipeline(
         ssrfOptions,
       });
       robotsStatusCode = robotsRes.statusCode;
-      if (robotsRes.statusCode >= 200 && robotsRes.statusCode < 300) {
+      const robotsCt = (robotsRes.contentType || '').toLowerCase();
+      const robotsTrimmed = robotsRes.bodyText.trim();
+      const robotsIsHtmlFallback =
+        robotsCt.includes('text/html') ||
+        robotsCt.includes('application/xhtml+xml') ||
+        /^<!doctype\s+html/i.test(robotsTrimmed) ||
+        /^<html[\s>]/i.test(robotsTrimmed);
+
+      if (robotsRes.statusCode >= 200 && robotsRes.statusCode < 300 && !robotsIsHtmlFallback) {
         parsedRobots = parseRobotsTxt(robotsRes.bodyText);
         robotsOutcome = 'parsed';
-      } else if (robotsRes.statusCode >= 400 && robotsRes.statusCode < 500) {
+      } else if (robotsIsHtmlFallback || (robotsRes.statusCode >= 400 && robotsRes.statusCode < 500)) {
         robotsOutcome = 'allowed_missing_4xx';
       } else if (robotsRes.statusCode >= 500) {
         robotsOutcome = 'temporarily_unavailable_5xx';
@@ -432,8 +440,9 @@ export async function executeAuditPipeline(
 
     let queueIdx = 0;
     let inFlight = 0;
+    let htmlFetchBudget: number = config.maxPages;
     const activeBatch = async () => {
-      while (htmlFetchedCount + inFlight < config.maxPages) {
+      while (htmlFetchedCount + inFlight < htmlFetchBudget) {
         const item = queueIdx < htmlQueue.length ? htmlQueue[queueIdx++] : undefined;
         if (!item) {
           if (inFlight > 0) {
@@ -901,7 +910,140 @@ export async function executeAuditPipeline(
     const renderTargets = crawledRecords.filter(
       (p) => isEligibleHtmlRecord(p) && p.statusCode === 200 && !p.robotsBlocked && p.rawExtracted !== null,
     );
-    const maxRender = Math.min(renderTargets.length, config.maxRenderPages ?? deps.maxRenderPages ?? 15);
+    const renderCap = config.maxRenderPages ?? deps.maxRenderPages ?? 15;
+    let maxRender = Math.min(renderTargets.length, renderCap);
+    let renderIdx = 0;
+    const renderedUrlsSet = new Set<string>();
+
+    const renderPageTarget = async (pageRec: CrawledPageRecord, captureShot: boolean, renderer: PlaywrightRenderer) => {
+      renderedUrlsSet.add(pageRec.url);
+      try {
+        const rRes = await renderer.renderPage(pageRec.finalUrl, {
+          deviceProfile: config.deviceProfile,
+          timeoutMs: config.renderTimeoutMs,
+          captureScreenshot: captureShot,
+          ssrfOptions,
+        });
+
+        pageRec.renderSuccess = rRes.success;
+        pageRec.renderError = rRes.errorMessage;
+        pageRec.consoleErrors = rRes.consoleErrors;
+        pageRec.failedResources = rRes.failedResources;
+        pageRec.renderedExtracted = rRes.extracted;
+
+        if (rRes.success && rRes.extracted && pageRec.rawExtracted) {
+          renderedCount++;
+          pageRec.rawVsRenderedDiff = compareRawVsRendered(pageRec.rawExtracted, rRes.extracted);
+
+          const rawLinkSet = new Set(
+            pageRec.rawExtracted.links
+              .filter((l) => l.linkType === 'internal_http' && l.resolvedUrl)
+              .map((l) => l.resolvedUrl!),
+          );
+          const renderedInternalByUrl = new Map<string, string>();
+          for (const link of rRes.extracted.links) {
+            if (link.isCloudflareEmailProtection || link.linkType === 'email_obfuscation') {
+              if (!rawLinkSet.has(link.resolvedUrl ?? link.rawHref)) {
+                emailObfuscationLinksCount++;
+              }
+              continue;
+            }
+            if (link.linkType !== 'internal_http' || !link.resolvedUrl) continue;
+            if (!rawLinkSet.has(link.resolvedUrl)) {
+              inboundCounts.set(link.resolvedUrl, (inboundCounts.get(link.resolvedUrl) ?? 0) + 1);
+            }
+            if (!renderedInternalByUrl.has(link.resolvedUrl)) {
+              renderedInternalByUrl.set(link.resolvedUrl, link.anchorText);
+            }
+          }
+
+          for (const jsLink of pageRec.rawVsRenderedDiff.jsOnlyInternalLinks) {
+            const scope = isUrlInScope(
+              jsLink,
+              seedOrigin,
+              config.scopePolicy,
+              config.approvedSubdomains,
+              config.includePatterns,
+              config.excludePatterns,
+            );
+            if (!scope.allowed) {
+              outOfScopeUrlsCount++;
+              continue;
+            }
+            const wasSeen = seenUrls.has(jsLink);
+            enqueueDiscoveredUrl(
+              jsLink,
+              pageRec.depth + 1,
+              'js_rendered_link',
+              sitemapUrlsSet.has(jsLink),
+              pageRec.url,
+              renderedInternalByUrl.get(jsLink),
+            );
+            if (!wasSeen && seenUrls.has(jsLink)) {
+              jsDiscoveredCount++;
+            }
+          }
+
+          const [dbPage] = await db
+            .select({ id: crawledPages.id })
+            .from(crawledPages)
+            .where(and(eq(crawledPages.auditId, auditId), eq(crawledPages.url, pageRec.url)));
+
+          if (dbPage) {
+            const domStored = await storage.putObject(
+              `audits/${auditId}/rendered/${dbPage.id}.html`,
+              rRes.renderedHtml,
+              'text/html; charset=utf-8',
+            );
+            pageRec.renderedSnapshotKey = domStored.key;
+
+            let shotKey: string | undefined;
+            if (rRes.screenshotBuffer) {
+              const shotStored = await storage.putObject(
+                `audits/${auditId}/screenshots/${dbPage.id}.png`,
+                rRes.screenshotBuffer,
+                'image/png',
+              );
+              shotKey = shotStored.key;
+              pageRec.screenshotKey = shotKey;
+            }
+
+            await db.insert(renderSnapshots).values({
+              auditId,
+              crawledPageId: dbPage.id,
+              domStorageKey: domStored.key,
+              screenshotStorageKey: shotKey ?? null,
+              deviceProfile: config.deviceProfile,
+              consoleErrorsJson: rRes.consoleErrors,
+              failedResourcesJson: rRes.failedResources,
+              renderTimeMs: rRes.renderTimeMs,
+            });
+
+            await db
+              .update(crawledPages)
+              .set({
+                title: rRes.extracted.title,
+                metaDescription: rRes.extracted.metaDescription,
+                canonicalUrl: rRes.extracted.canonicalUrl,
+                metaRobots: rRes.extracted.metaRobots,
+                h1Text: rRes.extracted.h1Texts[0] ?? null,
+                wordCount: rRes.extracted.wordCount,
+                extractedDataJson: rRes.extracted as unknown as Record<string, unknown>,
+                renderedSuccessfully: true,
+                renderTimeMs: rRes.renderTimeMs,
+                jsDiffSummaryJson: pageRec.rawVsRenderedDiff as unknown as Record<string, unknown>,
+              })
+              .where(eq(crawledPages.id, dbPage.id));
+          }
+        } else {
+          renderFailedCount++;
+        }
+      } catch (err) {
+        renderFailedCount++;
+        pageRec.renderSuccess = false;
+        pageRec.renderError = (err as Error).message;
+      }
+    };
 
     if (config.enableRendering && maxRender > 0) {
       await emitProgress('rendering', `Rendering 0 of ${maxRender} pages in headless Chromium...`, {
@@ -912,99 +1054,75 @@ export async function executeAuditPipeline(
       });
 
       const renderer = deps.renderer ?? (ownRenderer = new PlaywrightRenderer());
-      for (let i = 0; i < maxRender; i++) {
+      while (renderIdx < maxRender) {
         await assertNotCancelled();
-        const pageRec = renderTargets[i]!;
-        try {
-          const rRes = await renderer.renderPage(pageRec.finalUrl, {
-            deviceProfile: config.deviceProfile,
-            timeoutMs: config.renderTimeoutMs,
-            captureScreenshot: i === 0, // Capture screenshot for primary page (and evidence)
-            ssrfOptions,
-          });
+        const currentIdx = renderIdx++;
+        const pageRec = renderTargets[currentIdx]!;
+        await renderPageTarget(pageRec, currentIdx === 0, renderer);
 
-          pageRec.renderSuccess = rRes.success;
-          pageRec.renderError = rRes.errorMessage;
-          pageRec.consoleErrors = rRes.consoleErrors;
-          pageRec.failedResources = rRes.failedResources;
-          pageRec.renderedExtracted = rRes.extracted;
-
-          if (rRes.success && rRes.extracted && pageRec.rawExtracted) {
-            renderedCount++;
-            pageRec.rawVsRenderedDiff = compareRawVsRendered(pageRec.rawExtracted, rRes.extracted);
-
-            for (const jsLink of pageRec.rawVsRenderedDiff.jsOnlyInternalLinks) {
-              if (!seenUrls.has(jsLink)) {
-                jsDiscoveredCount++;
-                seenUrls.set(jsLink, {
-                  depth: pageRec.depth + 1,
-                  source: 'js_rendered_link',
-                  inSitemap: sitemapUrlsSet.has(jsLink),
-                  predictedType: classifyResourceType(jsLink),
-                });
-              }
-            }
-
-            const [dbPage] = await db
-              .select({ id: crawledPages.id })
-              .from(crawledPages)
-              .where(and(eq(crawledPages.auditId, auditId), eq(crawledPages.url, pageRec.url)));
-
-            if (dbPage) {
-              const domStored = await storage.putObject(
-                `audits/${auditId}/rendered/${dbPage.id}.html`,
-                rRes.renderedHtml,
-                'text/html; charset=utf-8',
-              );
-              pageRec.renderedSnapshotKey = domStored.key;
-
-              let shotKey: string | undefined;
-              if (rRes.screenshotBuffer) {
-                const shotStored = await storage.putObject(
-                  `audits/${auditId}/screenshots/${dbPage.id}.png`,
-                  rRes.screenshotBuffer,
-                  'image/png',
-                );
-                shotKey = shotStored.key;
-                pageRec.screenshotKey = shotKey;
-              }
-
-              await db.insert(renderSnapshots).values({
-                auditId,
-                crawledPageId: dbPage.id,
-                domStorageKey: domStored.key,
-                screenshotStorageKey: shotKey ?? null,
-                deviceProfile: config.deviceProfile,
-                consoleErrorsJson: rRes.consoleErrors,
-                failedResourcesJson: rRes.failedResources,
-                renderTimeMs: rRes.renderTimeMs,
-              });
-
-              await db
-                .update(crawledPages)
-                .set({
-                  renderedSuccessfully: true,
-                  renderTimeMs: rRes.renderTimeMs,
-                  jsDiffSummaryJson: pageRec.rawVsRenderedDiff as unknown as Record<string, unknown>,
-                })
-                .where(eq(crawledPages.id, dbPage.id));
-            }
-          } else {
-            renderFailedCount++;
-          }
-        } catch (err) {
-          renderFailedCount++;
-          pageRec.renderSuccess = false;
-          pageRec.renderError = (err as Error).message;
-        }
-
-        await emitProgress('rendering', `${i + 1} of ${maxRender} HTML pages rendered`, {
+        await emitProgress('rendering', `${currentIdx + 1} of ${maxRender} HTML pages rendered`, {
           discovered: seenUrls.size,
           fetched: fetchedCount,
           htmlFetched: htmlFetchedCount,
           rendered: renderedCount,
           totalTarget: maxRender,
         });
+      }
+
+      // Bounded follow-up crawl & render for JS-discovered internal SPA routes (up to maxPages & maxRender)
+      const initialRenderedSample = renderTargets.slice(0, maxRender).filter((p) => p.renderSuccess);
+      const isPureCsrSite =
+        initialRenderedSample.length > 0 &&
+        initialRenderedSample.every(
+          (p) => (p.rawExtracted?.wordCount ?? 0) < 15 && Boolean(p.rawVsRenderedDiff?.hasMeaningfulDifference),
+        );
+      if (isPureCsrSite) {
+        const remainingRenderSlots = Math.max(0, renderCap - renderTargets.length);
+        htmlFetchBudget = Math.min(config.maxPages, htmlFetchedCount + remainingRenderSlots);
+      }
+
+      if (queueIdx < htmlQueue.length && htmlFetchedCount < htmlFetchBudget) {
+        await emitProgress('crawling', `Discovering ${htmlQueue.length - queueIdx} JS-rendered internal routes...`, {
+          discovered: seenUrls.size,
+          fetched: fetchedCount,
+          htmlFetched: htmlFetchedCount,
+          rendered: renderedCount,
+          totalTarget: Math.min(htmlQueue.length, htmlFetchBudget),
+        });
+        const followUpWorkers = Array.from(
+          { length: isPureCsrSite ? 2 : Math.min(config.concurrency, 12) },
+          () => activeBatch(),
+        );
+        await Promise.all(followUpWorkers);
+
+        if (assetIdx < Math.min(assetQueue.length, 300)) {
+          await Promise.all(Array.from({ length: Math.min(config.concurrency, 8) }, () => assetWorker()));
+        }
+
+        const newRenderTargets = crawledRecords.filter(
+          (p) =>
+            !renderedUrlsSet.has(p.url) &&
+            isEligibleHtmlRecord(p) &&
+            p.statusCode === 200 &&
+            !p.robotsBlocked &&
+            p.rawExtracted !== null,
+        );
+        for (const t of newRenderTargets) renderTargets.push(t);
+        maxRender = Math.min(renderTargets.length, renderCap);
+
+        while (renderIdx < maxRender) {
+          await assertNotCancelled();
+          const currentIdx = renderIdx++;
+          const pageRec = renderTargets[currentIdx]!;
+          await renderPageTarget(pageRec, false, renderer);
+          await emitProgress('rendering', `${currentIdx + 1} of ${maxRender} HTML pages rendered`, {
+            discovered: seenUrls.size,
+            fetched: fetchedCount,
+            htmlFetched: htmlFetchedCount,
+            rendered: renderedCount,
+            totalTarget: maxRender,
+          });
+        }
       }
     }
 

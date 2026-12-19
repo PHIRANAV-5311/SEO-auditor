@@ -1,9 +1,12 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
+import { useTheme } from '@/components/Providers';
 
 export default function ForgotPasswordPage() {
+  const { palette } = useTheme();
   const [email, setEmail] = useState('');
   const [message, setMessage] = useState<string | null>(null);
 
@@ -18,8 +21,8 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="mx-auto max-w-md px-4 py-16">
-      <div className="glass-card rounded-2xl p-6 space-y-4">
-        <h1 className="font-display text-xl font-bold text-white">Password Recovery</h1>
+      <div className="seonexa-card rounded-2xl p-6 space-y-4">
+        <h1 className="font-display text-xl font-bold" style={{ color: 'var(--text-primary)' }}>Password Recovery</h1>
         <form onSubmit={handleSubmit} className="space-y-3 text-sm">
           <input
             type="email"
@@ -27,16 +30,15 @@ export default function ForgotPasswordPage() {
             placeholder="Account email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-xl border border-white/10 bg-[#0A0A0A] px-3.5 py-2.5 text-white"
+            className="w-full rounded-xl border px-3.5 py-2.5"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}
           />
-          <button
-            type="submit"
-            className="w-full rounded-xl bg-[#00F0FF] py-2.5 font-semibold text-[#0A0A0A]"
-          >
+          <button type="submit" className="seonexa-cta-gradient w-full rounded-xl py-2.5 font-semibold">
             Request Reset Link
           </button>
         </form>
-        {message && <p className="text-xs text-[#39FF14]">{message}</p>}
+        {message && <p className="text-xs" style={{ color: palette.green }}>{message}</p>}
+        <div className="text-xs"><Link href="/login" style={{ color: palette.cyan }} className="hover:underline">Back to Sign In</Link></div>
       </div>
     </div>
   );

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { CheckCircle2, Clock, ShieldAlert } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useTheme } from '@/components/Providers';
 
 export interface RecommendationRow {
   id: string;
@@ -31,6 +32,7 @@ export function RecommendationsPanel({
   recommendations: RecommendationRow[];
   onUpdated: () => void;
 }) {
+  const { palette } = useTheme();
   const [busyFamily, setBusyFamily] = useState<string | null>(null);
 
   const toggleFix = async (rec: RecommendationRow) => {
@@ -51,76 +53,64 @@ export function RecommendationsPanel({
   const top5 = recommendations.slice(0, 5);
 
   return (
-    <div className="glass-card rounded-2xl p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <div>
-          <h3 className="font-display text-base font-semibold text-white">Top 5 Prioritized Recommendations</h3>
-          <p className="text-xs text-slate-400">
-            Ranked by severity, affected page prevalence, confidence, and modeled score impact. Marking a fix completed does not alter measured scores until verified by a fresh re-crawl.
-          </p>
-        </div>
+    <div className="seonexa-card rounded-2xl p-5 space-y-4">
+      <div>
+        <h3 className="font-display text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+          Top Prioritized Recommendations
+        </h3>
+        <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+          Ranked by severity, affected page prevalence, and expected rubric impact. Marking completed does not raise measured scores until verified by a fresh re-crawl.
+        </p>
       </div>
 
       {top5.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-white/[0.02] p-6 text-center text-sm text-slate-300">
-          No open recommendations detected in this audit.
+        <div className="seonexa-subcard rounded-xl p-5 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+          No prioritized remediation recommendations generated for this audit.
         </div>
       ) : (
         <div className="space-y-3">
           {top5.map((rec) => {
-            const badge =
+            const statusCol =
               rec.fixStatus === 'verified_resolved'
-                ? { text: 'Verified Resolved', cls: 'bg-[#39FF14]/15 text-[#39FF14] border-[#39FF14]/30', Icon: CheckCircle2 }
+                ? palette.green
                 : rec.fixStatus === 'marked_completed_unverified'
-                  ? { text: 'Marked Completed (Unverified)', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30', Icon: Clock }
-                  : { text: 'Open Issue', cls: 'bg-[#FF00E5]/15 text-[#FF00E5] border-[#FF00E5]/30', Icon: ShieldAlert };
-
+                  ? palette.orange
+                  : palette.cyan;
             return (
-              <div key={rec.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              <div key={rec.id} className="seonexa-subcard rounded-xl p-4 space-y-2.5 text-xs">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs text-[#00F0FF]">#{rec.rank}</span>
-                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-slate-300">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold" style={{ color: palette.cyan }}>#{rec.rank}</span>
+                      <span className="font-display text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{rec.title}</span>
+                      <span className="rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
                         {rec.category}
                       </span>
-                      <h4 className="text-sm font-semibold text-white">{rec.title}</h4>
                     </div>
-                    <p className="mt-1 text-xs text-slate-300">{rec.whyItMatters}</p>
+                    <p className="mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{rec.recommendedFix}</p>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-lg border border-[#39FF14]/30 bg-[#39FF14]/10 px-2.5 py-1 text-xs font-semibold text-[#39FF14]">
-                      +{rec.expectedScoreImpact} pts est.
-                    </span>
-                    <button
-                      disabled={busyFamily === rec.issueFamily || rec.fixStatus === 'verified_resolved'}
-                      onClick={() => toggleFix(rec)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${badge.cls} disabled:opacity-60`}
-                    >
-                      <badge.Icon className="h-3.5 w-3.5" />
-                      {badge.text}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={busyFamily === rec.issueFamily || rec.fixStatus === 'verified_resolved'}
+                    onClick={() => toggleFix(rec)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium shrink-0 disabled:opacity-60"
+                    style={{ borderColor: statusCol, color: statusCol, backgroundColor: 'var(--bg-primary)' }}
+                  >
+                    {rec.fixStatus === 'verified_resolved' ? (
+                      <><CheckCircle2 className="h-3.5 w-3.5" /> Verified Resolved</>
+                    ) : rec.fixStatus === 'marked_completed_unverified' ? (
+                      <><Clock className="h-3.5 w-3.5" /> Completed — Unverified</>
+                    ) : (
+                      <><ShieldAlert className="h-3.5 w-3.5" /> Mark Completed</>
+                    )}
+                  </button>
                 </div>
 
-                <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-xs text-slate-400 md:grid-cols-2">
-                  <div className="min-w-0 break-words">
-                    <span className="text-slate-300 font-medium">Evidence: </span>
-                    {rec.evidenceSummary}
-                  </div>
-                  <div className="min-w-0 break-words">
-                    <span className="text-slate-300 font-medium">Recommended Fix: </span>
-                    {rec.recommendedFix}
-                  </div>
-                  <div className="min-w-0 break-words">
-                    <span className="text-slate-300 font-medium">Affected Pages: </span>
-                    {rec.affectedPagesCount} ({rec.sampleUrlsJson.slice(0, 2).join(', ')})
-                  </div>
-                  <div className="min-w-0 break-words">
-                    <span className="text-slate-300 font-medium">Verification: </span>
-                    {rec.verificationMethod} ({rec.confidence} confidence · {rec.difficulty} effort)
-                  </div>
+                <div className="flex flex-wrap gap-4 text-[11px] font-mono" style={{ color: 'var(--text-secondary)' }}>
+                  <span>Affected: <strong style={{ color: 'var(--text-primary)' }}>{rec.affectedPagesCount} pages</strong></span>
+                  <span>Est. Impact: <strong style={{ color: palette.green }}>+{rec.expectedScoreImpact} pts</strong></span>
+                  <span>Confidence: {rec.confidence}</span>
                 </div>
               </div>
             );

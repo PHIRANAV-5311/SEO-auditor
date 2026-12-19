@@ -1,263 +1,99 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  AlertOctagon,
-  AlertTriangle,
+  Activity,
+  BarChart2,
+  Calculator,
   CheckCircle2,
   Cpu,
   FastForward,
+  Flag,
+  Globe,
   Pause,
   Play,
   RotateCcw,
-  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import type { CrawlCoverageSummary } from '@seo-auditor/shared';
-import type { PillarRow } from '@/components/PillarCards';
 import { useTheme } from '@/components/Providers';
-
-interface ScoreRingProps {
-  score: number | null;
-  displayValue: number | null;
-  stage: 1 | 2 | 3 | 4 | 5;
-  paused: boolean;
-  grade: string;
-}
-
-export function ScoreRing({ score, displayValue, stage, paused, grade }: ScoreRingProps) {
-  const { palette, prefersReducedMotion, theme } = useTheme();
-  const animate = !paused && !prefersReducedMotion;
-
-  const mainColor =
-    score === null
-      ? palette.textSecondary
-      : score >= 80
-        ? palette.green
-        : score >= 55
-          ? palette.cyan
-          : palette.red;
-
-  const size = 224;
-  const center = size / 2;
-  const rOuter = 100;
-  const rMid = 84;
-  const rInner = 68;
-  const circumference = 2 * Math.PI * rMid;
-  const pct = displayValue !== null ? Math.max(0, Math.min(100, displayValue)) : 0;
-  const dashOffset = circumference - (pct / 100) * circumference;
-
-  const speedClassSlow = animate ? (stage === 4 ? 'animate-[spin_6s_linear_infinite]' : 'animate-[spin_18s_linear_infinite]') : '';
-  const speedClassRev = animate ? (stage === 4 ? 'animate-[spin_4s_linear_infinite_reverse]' : 'animate-[spin_14s_linear_infinite_reverse]') : '';
-
-  return (
-    <div className="relative flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
-      <svg
-        width={size}
-        height={size}
-        viewBox={`0 0 ${size} ${size}`}
-        role="img"
-        aria-label={`SEONEXA Intelligence Score: ${score !== null ? Math.round(score) : 'Unavailable'} out of 100`}
-        className="overflow-visible"
-      >
-        <defs>
-          <radialGradient id="coreHalo" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor={mainColor} stopOpacity={theme === 'dark' ? 0.2 : 0.12} />
-            <stop offset="70%" stopColor={palette.blue} stopOpacity={theme === 'dark' ? 0.08 : 0.05} />
-            <stop offset="100%" stopColor={palette.background} stopOpacity={0} />
-          </radialGradient>
-          <linearGradient id="sweepCone" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor={palette.cyan} stopOpacity="0" />
-            <stop offset="100%" stopColor={palette.cyan} stopOpacity="0.45" />
-          </linearGradient>
-        </defs>
-
-        {/* Holographic core ambient halo */}
-        <circle cx={center} cy={center} r={rOuter + 10} fill="url(#coreHalo)" />
-
-        {/* Outer rotating telemetry ring */}
-        <g style={{ transformOrigin: `${center}px ${center}px` }} className={speedClassSlow}>
-          <circle
-            cx={center}
-            cy={center}
-            r={rOuter}
-            fill="none"
-            stroke={palette.blue}
-            strokeOpacity={0.35}
-            strokeWidth={1.2}
-            strokeDasharray="6 6"
-          />
-          {[0, 90, 180, 270].map((deg) => {
-            const rad = (deg * Math.PI) / 180;
-            return (
-              <circle
-                key={deg}
-                cx={center + Math.cos(rad) * rOuter}
-                cy={center + Math.sin(rad) * rOuter}
-                r={2.5}
-                fill={deg % 180 === 0 ? palette.cyan : palette.violet}
-              />
-            );
-          })}
-        </g>
-
-        {/* Track circle */}
-        <circle
-          cx={center}
-          cy={center}
-          r={rMid}
-          fill="none"
-          stroke="var(--gauge-track)"
-          strokeWidth={10}
-        />
-
-        {/* Actual score arc */}
-        {displayValue !== null && (
-          <circle
-            cx={center}
-            cy={center}
-            r={rMid}
-            fill="none"
-            stroke={mainColor}
-            strokeWidth={10}
-            strokeLinecap="round"
-            strokeDasharray={circumference}
-            strokeDashoffset={dashOffset}
-            transform={`rotate(-90 ${center} ${center})`}
-            style={{ transition: 'stroke-dashoffset 180ms ease-out, stroke 200ms ease' }}
-          />
-        )}
-
-        {/* Inner counter-rotating segmented ring & particles */}
-        <g style={{ transformOrigin: `${center}px ${center}px` }} className={speedClassRev}>
-          <circle
-            cx={center}
-            cy={center}
-            r={rInner}
-            fill="none"
-            stroke={palette.violet}
-            strokeOpacity={0.4}
-            strokeWidth={1.5}
-            strokeDasharray="18 10 4 10"
-          />
-          {stage <= 4 && (
-            <path
-              d={`M ${center} ${center} L ${center + rInner} ${center} A ${rInner} ${rInner} 0 0 0 ${center + rInner * 0.7} ${center - rInner * 0.7} Z`}
-              fill="url(#sweepCone)"
-            />
-          )}
-        </g>
-      </svg>
-
-      {/* Central Digital Score Counter */}
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6">
-        <span className="font-mono text-[10px] uppercase tracking-[0.2em]" style={{ color: palette.cyan }}>
-          {stage < 5 ? `STAGE 0${stage}` : `GRADE ${grade}`}
-        </span>
-        <span
-          className="mt-0.5 font-display text-5xl font-bold tabular-nums tracking-tight"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          {displayValue !== null ? Math.round(displayValue) : 'N/A'}
-        </span>
-        <span className="font-mono text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-          {score !== null ? '/ 100 SEO SCORE' : 'SUPPRESSED'}
-        </span>
-      </div>
-    </div>
-  );
-}
+import { HeroGlobeCanvas } from '@/components/HeroGlobeCanvas';
+import { BrandLogo } from '@/components/SeonexaLogo';
 
 interface ScoreRevealProps {
   auditStatus: string;
+  currentStage?: string;
   seoHealthScore: number | null;
   measurementCoverage: number;
   scoreStatus: string;
   suppressedReason: string | null;
   rubricVersion: string;
-  aeoScore: number;
-  pillars: PillarRow[];
   coverage: CrawlCoverageSummary | null;
-  issueCounts?: {
-    critical: number;
-    high: number;
-    medium: number;
-    passedChecks: number;
-  };
+  liveDiscovered?: number;
+  liveFetched?: number;
   onViewDetails?: () => void;
 }
 
-const STAGE_TITLES: Record<1 | 2 | 3 | 4 | 5, string> = {
-  1: 'SEONEXA INTELLIGENCE CORE INITIALIZING',
-  2: 'ANALYZING WEBSITE STRUCTURE',
-  3: 'EVALUATING SEO SIGNALS',
-  4: 'CALCULATING SEO INTELLIGENCE SCORE',
-  5: 'SEO AUDIT COMPLETE',
-};
-
-function computeGrade(score: number | null): string {
-  if (score === null) return 'N/A';
-  if (score >= 92) return 'A+';
-  if (score >= 85) return 'A';
-  if (score >= 75) return 'B';
-  if (score >= 60) return 'C';
-  if (score >= 45) return 'D';
-  return 'F';
-}
+const STEPS = [
+  { key: 1, title: 'Initializing', icon: Globe },
+  { key: 2, title: 'Analyzing Structure', icon: Cpu },
+  { key: 3, title: 'Evaluating Signals', icon: BarChart2 },
+  { key: 4, title: 'Calculating Score', icon: Calculator },
+  { key: 5, title: 'Audit Complete', icon: Flag },
+] as const;
 
 export function ScoreReveal({
   auditStatus,
+  currentStage,
   seoHealthScore,
   measurementCoverage,
   scoreStatus,
   suppressedReason,
   rubricVersion,
-  aeoScore,
-  pillars,
   coverage,
-  issueCounts,
+  liveDiscovered,
+  liveFetched,
   onViewDetails,
 }: ScoreRevealProps) {
-  const { palette, prefersReducedMotion } = useTheme();
+  const { palette, prefersReducedMotion, theme } = useTheme();
   const isCompleted = auditStatus === 'completed';
 
-  const [stage, setStage] = useState<1 | 2 | 3 | 4 | 5>(prefersReducedMotion ? 5 : 1);
+  const [stage, setStage] = useState<1 | 2 | 3 | 4 | 5>(
+    isCompleted && prefersReducedMotion ? 5 : 1,
+  );
   const [paused, setPaused] = useState(false);
   const [animatedScore, setAnimatedScore] = useState<number | null>(
     prefersReducedMotion ? seoHealthScore : seoHealthScore !== null ? 0 : null,
   );
-  const [revealedSignals, setRevealedSignals] = useState<number>(prefersReducedMotion ? 6 : 0);
 
-  // Skip directly to final state if user enables reduced motion
+  // Sync live backend stage cleanly while running
   useEffect(() => {
-    if (prefersReducedMotion) {
+    if (isCompleted) return;
+    if (currentStage === 'scoring' || currentStage === 'generating_report') setStage(4);
+    else if (currentStage === 'analyzing') setStage(3);
+    else if (currentStage === 'crawling' || currentStage === 'rendering') setStage(2);
+    else setStage(1);
+  }, [isCompleted, currentStage]);
+
+  useEffect(() => {
+    if (prefersReducedMotion && isCompleted) {
       setStage(5);
       setAnimatedScore(seoHealthScore);
-      setRevealedSignals(6);
     }
-  }, [prefersReducedMotion, seoHealthScore]);
+  }, [prefersReducedMotion, isCompleted, seoHealthScore]);
 
-  // Sequence progression when not paused and not reduced motion
   useEffect(() => {
     if (!isCompleted || paused || prefersReducedMotion) return;
-
     if (stage === 1) {
-      const t = setTimeout(() => setStage(2), 750);
+      const t = setTimeout(() => setStage(2), 550);
       return () => clearTimeout(t);
     }
     if (stage === 2) {
-      const t = setTimeout(() => {
-        setStage(3);
-        setRevealedSignals(1);
-      }, 900);
+      const t = setTimeout(() => setStage(3), 600);
       return () => clearTimeout(t);
     }
     if (stage === 3) {
-      if (revealedSignals < 6) {
-        const t = setTimeout(() => setRevealedSignals((n) => n + 1), 260);
-        return () => clearTimeout(t);
-      }
-      const t = setTimeout(() => setStage(4), 650);
+      const t = setTimeout(() => setStage(4), 600);
       return () => clearTimeout(t);
     }
     if (stage === 4) {
@@ -265,20 +101,18 @@ export function ScoreReveal({
         const t = setTimeout(() => {
           setAnimatedScore(null);
           setStage(5);
-        }, 700);
+        }, 450);
         return () => clearTimeout(t);
       }
-
       const start = performance.now();
-      const duration = 950;
+      const duration = 850;
       let raf = 0;
       const tick = (now: number) => {
-        const progress = Math.min(1, (now - start) / duration);
-        const eased = 1 - Math.pow(1 - progress, 3);
+        const p = Math.min(1, (now - start) / duration);
+        const eased = 1 - Math.pow(1 - p, 3);
         setAnimatedScore(Math.round(seoHealthScore * eased));
-        if (progress < 1) {
-          raf = requestAnimationFrame(tick);
-        } else {
+        if (p < 1) raf = requestAnimationFrame(tick);
+        else {
           setAnimatedScore(seoHealthScore);
           setStage(5);
         }
@@ -286,247 +120,339 @@ export function ScoreReveal({
       raf = requestAnimationFrame(tick);
       return () => cancelAnimationFrame(raf);
     }
-  }, [isCompleted, paused, prefersReducedMotion, stage, revealedSignals, seoHealthScore]);
+  }, [isCompleted, paused, prefersReducedMotion, stage, seoHealthScore]);
 
   const handleReplay = () => {
     if (prefersReducedMotion) {
       setStage(5);
       setAnimatedScore(seoHealthScore);
-      setRevealedSignals(6);
       return;
     }
     setPaused(false);
-    setRevealedSignals(0);
     setAnimatedScore(seoHealthScore !== null ? 0 : null);
     setStage(1);
   };
 
   const handleSkip = () => {
     setPaused(false);
-    setRevealedSignals(6);
     setAnimatedScore(seoHealthScore);
     setStage(5);
   };
 
-  const signals = useMemo(() => {
-    const tech = pillars.find((p) => p.pillar === 'technical');
-    const onpage = pillars.find((p) => p.pillar === 'onpage');
-    const speed = pillars.find((p) => p.pillar === 'speed');
-    const offpage = pillars.find((p) => p.pillar === 'offpage');
-
-    return [
-      {
-        label: 'Technical SEO',
-        value: tech?.available && tech.score !== null ? `${tech.score}/100` : 'UNAVAILABLE',
-        ok: tech?.available ? (tech.score ?? 0) >= 75 : null,
-      },
-      {
-        label: 'On-Page SEO',
-        value: onpage?.available && onpage.score !== null ? `${onpage.score}/100` : 'UNAVAILABLE',
-        ok: onpage?.available ? (onpage.score ?? 0) >= 75 : null,
-      },
-      {
-        label: 'Performance (CWV)',
-        value: speed?.available && speed.score !== null ? `${speed.score}/100` : 'UNAVAILABLE',
-        ok: speed?.available ? (speed.score ?? 0) >= 75 : null,
-      },
-      {
-        label: 'Off-Page Backlinks',
-        value: offpage?.available && offpage.score !== null ? `${offpage.score}/100` : 'UNAVAILABLE',
-        ok: offpage?.available ? (offpage.score ?? 0) >= 75 : null,
-      },
-      {
-        label: 'AEO Readiness',
-        value: `${Math.round(aeoScore)}/100`,
-        ok: aeoScore >= 70,
-      },
-      {
-        label: 'Crawl Coverage',
-        value: coverage ? `${coverage.coveragePercentage}%` : 'N/A',
-        ok: coverage ? coverage.coveragePercentage >= 80 : null,
-      },
-    ];
-  }, [pillars, aeoScore, coverage]);
-
-  const grade = computeGrade(seoHealthScore);
-  const warnings = (issueCounts?.medium ?? 0);
+  const crawledCount = coverage?.fetchedCount ?? liveFetched ?? 0;
+  const discoveredCount = coverage?.totalDiscovered ?? liveDiscovered ?? 0;
+  const crawlPct =
+    coverage?.coveragePercentage ??
+    (discoveredCount > 0 ? Math.min(100, Math.round((crawledCount / discoveredCount) * 100)) : 0);
 
   return (
     <section
-      aria-label="SEONEXA Intelligence Core Score Reveal"
-      className="glass-card relative overflow-hidden rounded-2xl p-6"
+      aria-label="SEONEXA Intelligence Core"
+      className="seonexa-card relative overflow-hidden rounded-2xl p-6 space-y-6"
+      style={{
+        background:
+          theme === 'dark'
+            ? 'radial-gradient(ellipse at 50% 66%, rgba(0, 217, 255, 0.16) 0%, rgba(10, 25, 48, 0.94) 50%, #050A15 100%)'
+            : 'radial-gradient(ellipse at 50% 66%, rgba(0, 127, 158, 0.08) 0%, #FFFFFF 55%, #F3F7FC 100%)',
+      }}
     >
-      {/* Subtle HUD header bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4" style={{ borderColor: 'var(--border-subtle)' }}>
-        <div className="flex items-center gap-2.5">
-          <div
-            className="flex h-8 w-8 items-center justify-center rounded-lg border"
-            style={{ borderColor: palette.cyan, color: palette.cyan, backgroundColor: 'rgba(0,230,255,0.1)' }}
+      {/* Top Status Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <BrandLogo compact />
+          <span
+            className="hidden sm:inline-block rounded-md border px-2 py-0.5 font-mono text-[10px]"
+            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
           >
-            <Cpu className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <div>
-            <div className="font-mono text-[11px] font-semibold tracking-wider uppercase" style={{ color: palette.cyan }} aria-live="polite">
-              {STAGE_TITLES[stage]}
-            </div>
-            <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Deterministic Scoring Engine · Rubric v{rubricVersion} (Internal audit metric, not official Google score)
-            </div>
-          </div>
+            RUBRIC v{rubricVersion}
+          </span>
         </div>
 
-        {/* Replay / Pause / Skip / View Details */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {stage < 5 && (
+        <span
+          className="inline-flex items-center gap-2 rounded-full border px-3.5 py-1 text-xs font-semibold"
+          style={{
+            borderColor: stage === 5 && isCompleted ? palette.green : palette.cyan,
+            color: stage === 5 && isCompleted ? palette.green : palette.cyan,
+            backgroundColor: theme === 'dark' ? 'rgba(5, 10, 21, 0.65)' : 'var(--bg-elevated)',
+          }}
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${isCompleted && stage === 5 ? '' : 'animate-pulse'}`}
+            style={{ backgroundColor: stage === 5 && isCompleted ? palette.green : palette.cyan }}
+          />
+          {stage === 5 && isCompleted ? 'Audit Complete' : 'Audit in Progress'}
+        </span>
+      </div>
+
+      {/* Centered Headline (Panel 2) */}
+      <div className="text-center space-y-1">
+        <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          {stage === 5 && isCompleted ? 'Website Analysis Complete' : 'Analyzing Your Website...'}
+        </h2>
+        <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+          {stage === 5 && isCompleted
+            ? 'Measured SEO, performance, and AI search signals ready for inspection.'
+            : 'Our AI engines are working hard to deliver deep insights'}
+        </p>
+      </div>
+
+      {/* 5-Step Connected Horizontal Timeline */}
+      <div className="mx-auto max-w-4xl">
+        <div className="grid grid-cols-5 gap-2 items-start relative">
+          {STEPS.map((st, idx) => {
+            const Icon = st.icon;
+            const done = stage > st.key || (stage === 5 && st.key === 5 && isCompleted);
+            const active = stage === st.key && !(stage === 5 && isCompleted);
+            const isVioletStep = st.key === 4;
+            const nodeColor = done
+              ? palette.green
+              : active
+                ? isVioletStep
+                  ? palette.violet
+                  : palette.cyan
+                : palette.textSecondary;
+
+            return (
+              <div key={st.key} className="relative flex flex-col items-center text-center">
+                {idx < STEPS.length - 1 && (
+                  <div
+                    className="hidden sm:block absolute top-6 left-[56%] w-[88%] h-[2px] rounded-full"
+                    style={{
+                      background:
+                        stage > st.key
+                          ? `linear-gradient(90deg, ${palette.cyan}, ${st.key === 3 ? palette.violet : palette.blue})`
+                          : 'var(--border-subtle)',
+                      boxShadow: stage > st.key ? '0 0 10px rgba(0, 217, 255, 0.5)' : 'none',
+                    }}
+                    aria-hidden="true"
+                  />
+                )}
+                <div
+                  className={`relative z-10 flex h-12 w-12 items-center justify-center rounded-full border-2 transition-all ${
+                    active ? 'scale-105' : ''
+                  }`}
+                  style={{
+                    borderColor: nodeColor,
+                    backgroundColor: theme === 'dark' ? '#071426' : 'var(--bg-surface)',
+                    color: nodeColor,
+                    boxShadow: active
+                      ? `0 0 24px ${isVioletStep ? 'rgba(134,87,255,0.55)' : 'rgba(0,217,255,0.55)'}`
+                      : done
+                        ? '0 0 14px rgba(22, 230, 160, 0.3)'
+                        : 'none',
+                  }}
+                >
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="mt-2.5 text-[11px] sm:text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {st.title}
+                </div>
+                <div className="mt-0.5 text-[10px] font-mono inline-flex items-center gap-1" style={{ color: nodeColor }}>
+                  {done ? (
+                    <>
+                      <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" /> Complete
+                    </>
+                  ) : active ? (
+                    'In Progress...'
+                  ) : (
+                    'Pending'
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Central Pedestal Stage: Left Crawling Pod <-- Conduit --> Earth Core + 3-Disc Pedestal <-- Conduit --> Right Processing Pod */}
+      <div className="relative grid grid-cols-1 gap-5 lg:grid-cols-12 items-center pt-1">
+        {/* Left Pod: Real Crawling Stats + Sparkline */}
+        <div className="lg:col-span-3 seonexa-subcard relative rounded-2xl p-4 space-y-2 z-10">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Crawling</span>
+            <Activity className="h-3.5 w-3.5" style={{ color: palette.cyan }} aria-hidden="true" />
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-display text-2xl font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+              {crawledCount.toLocaleString()}
+            </span>
+            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              pages
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: palette.cyan }}>
+            <span>({crawlPct}%)</span>
+            <span>{discoveredCount.toLocaleString()} discovered</span>
+          </div>
+          <svg viewBox="0 0 180 42" className="w-full h-10 overflow-visible" aria-hidden="true">
+            <defs>
+              <linearGradient id="snxCrawlSpark" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={palette.cyan} stopOpacity="0.45" />
+                <stop offset="100%" stopColor={palette.cyan} stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            <path d="M0,36 L26,31 L52,33 L78,24 L106,26 L136,14 L158,16 L180,7 L180,42 L0,42 Z" fill="url(#snxCrawlSpark)" />
+            <polyline points="0,36 26,31 52,33 78,24 106,26 136,14 158,16 180,7" fill="none" stroke={palette.cyan} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+
+        {/* Center Pedestal Three.js Earth Core */}
+        <div className="lg:col-span-6 relative flex flex-col items-center justify-center min-h-[280px]">
+          <div
+            className="hidden lg:block pointer-events-none absolute top-[62%] left-0 right-0 h-[2px] -z-0"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(0,217,255,0.55) 0%, rgba(0,217,255,0.12) 25%, rgba(0,217,255,0.8) 50%, rgba(0,217,255,0.12) 75%, rgba(0,217,255,0.55) 100%)',
+            }}
+            aria-hidden="true"
+          />
+
+          <div className="relative z-10 w-full max-w-[300px]">
+            <HeroGlobeCanvas variant="pedestal" />
+          </div>
+
+          {/* Concentric 3-Disc Holographic Pedestal SVG */}
+          <svg
+            viewBox="0 0 360 92"
+            className="pointer-events-none -mt-10 w-full max-w-[340px] h-[74px]"
+            aria-hidden="true"
+          >
+            <defs>
+              <radialGradient id="snxPedestalGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor={palette.cyan} stopOpacity="0.45" />
+                <stop offset="65%" stopColor={palette.blue} stopOpacity="0.16" />
+                <stop offset="100%" stopColor={palette.blue} stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <ellipse cx="180" cy="48" rx="168" ry="38" fill="url(#snxPedestalGlow)" />
+            <ellipse cx="180" cy="48" rx="160" ry="32" fill="none" stroke={palette.cyan} strokeOpacity="0.45" strokeWidth="1.5" />
+            <ellipse cx="180" cy="48" rx="126" ry="24" fill="none" stroke={palette.cyan} strokeOpacity="0.82" strokeWidth="2" strokeDasharray="18 8 42 10" />
+            <ellipse cx="180" cy="48" rx="84" ry="15" fill="none" stroke={palette.blue} strokeOpacity="0.9" strokeWidth="2.5" />
+            <ellipse cx="180" cy="48" rx="46" ry="8" fill={palette.cyan} fillOpacity="0.28" />
+          </svg>
+
+          {isCompleted && (
+            <div
+              className="seonexa-card relative z-20 -mt-2 inline-flex items-center gap-3 rounded-full px-5 py-1.5"
+              style={{ borderColor: palette.cyan }}
+            >
+              <span className="font-mono text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                SEO Health Score
+              </span>
+              <span className="font-display text-xl font-bold tabular-nums" style={{ color: palette.green }}>
+                {animatedScore !== null ? `${Math.round(animatedScore)}/100` : 'SUPPRESSED'}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Right Pod: Processing Data / Verification Status */}
+        <div className="lg:col-span-3 seonexa-subcard relative rounded-2xl p-4 space-y-2.5 z-10">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {isCompleted ? 'Verification Status' : 'Processing Data'}
+              </div>
+              <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                {isCompleted ? `Coverage: ${measurementCoverage}%` : 'Please wait...'}
+              </div>
+            </div>
+
+            <svg
+              viewBox="0 0 44 44"
+              className={`h-10 w-10 shrink-0 ${isCompleted && stage === 5 ? '' : 'animate-spin'}`}
+              style={{ animationDuration: '2.4s' }}
+              aria-hidden="true"
+            >
+              <circle cx="22" cy="22" r="16" fill="none" stroke="var(--border-subtle)" strokeWidth="3.5" />
+              <circle
+                cx="22"
+                cy="22"
+                r="16"
+                fill="none"
+                stroke={isCompleted && scoreStatus === 'verified' ? palette.green : palette.cyan}
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeDasharray={isCompleted ? '100 0' : '64 36'}
+              />
+            </svg>
+          </div>
+
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-mono uppercase" style={{ color: 'var(--text-secondary)' }}>
+              Signal Integrity
+            </span>
+            <span
+              className="font-mono text-[10px] rounded px-1.5 py-0.5 border font-semibold"
+              style={{
+                borderColor: scoreStatus === 'verified' ? palette.green : palette.orange,
+                color: scoreStatus === 'verified' ? palette.green : palette.orange,
+              }}
+            >
+              {scoreStatus.toUpperCase()}
+            </span>
+          </div>
+
+          {suppressedReason && (
+            <div className="text-[11px] leading-snug" style={{ color: palette.orange }}>
+              {suppressedReason}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Pill Control Dock */}
+      <div className="flex justify-center pt-1">
+        <div
+          className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border px-3 py-1.5 backdrop-blur-xl"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            backgroundColor: theme === 'dark' ? 'rgba(7, 19, 38, 0.86)' : 'var(--bg-surface)',
+          }}
+        >
+          {isCompleted && stage < 5 && (
             <>
               <button
                 type="button"
                 onClick={() => setPaused((p) => !p)}
-                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
               >
-                {paused ? <Play className="h-3.5 w-3.5" aria-hidden="true" /> : <Pause className="h-3.5 w-3.5" aria-hidden="true" />}
+                {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
                 {paused ? 'Resume' : 'Pause'}
               </button>
               <button
                 type="button"
                 onClick={handleSkip}
-                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-                style={{ borderColor: 'var(--border-subtle)', color: palette.cyan }}
+                className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
               >
-                <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+                <FastForward className="h-3.5 w-3.5" />
                 Skip Animation
               </button>
             </>
           )}
-          <button
-            type="button"
-            onClick={handleReplay}
-            className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:opacity-90"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-secondary)', color: 'var(--text-primary)' }}
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            Replay
-          </button>
+          {isCompleted && (
+            <button
+              type="button"
+              onClick={handleReplay}
+              className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Replay
+            </button>
+          )}
           {onViewDetails && (
             <button
               type="button"
               onClick={onViewDetails}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#00E6FF] px-3 py-1.5 text-xs font-semibold text-[#050A15] transition hover:opacity-90"
+              className="seonexa-cta-gradient inline-flex items-center gap-1.5 rounded-full px-5 py-1.5 text-xs font-semibold transition"
             >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              View Detailed Results
+              <Sparkles className="h-3.5 w-3.5" />
+              View Detailed Results →
             </button>
           )}
-        </div>
-      </div>
-
-      {/* Main Core Body */}
-      <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12 items-center">
-        <div className="lg:col-span-5 flex flex-col items-center justify-center">
-          <ScoreRing
-            score={seoHealthScore}
-            displayValue={stage === 5 ? seoHealthScore : animatedScore}
-            stage={stage}
-            paused={paused}
-            grade={grade}
-          />
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs">
-            <span
-              className="rounded-full border px-2.5 py-0.5 font-mono text-[11px]"
-              style={{
-                borderColor: measurementCoverage >= 75 ? palette.green : palette.gold,
-                color: measurementCoverage >= 75 ? palette.green : palette.gold,
-              }}
-            >
-              Coverage: {measurementCoverage}%
-            </span>
-            <span
-              className="rounded-full border px-2.5 py-0.5 font-mono text-[11px]"
-              style={{
-                borderColor: scoreStatus === 'verified' ? palette.cyan : palette.gold,
-                color: scoreStatus === 'verified' ? palette.cyan : palette.gold,
-              }}
-            >
-              Confidence: {scoreStatus.toUpperCase()}
-            </span>
-          </div>
-          {suppressedReason && (
-            <div className="mt-2 text-center text-xs" style={{ color: palette.gold }}>
-              {suppressedReason}
-            </div>
-          )}
-        </div>
-
-        {/* Signal Breakdown + Final Summary */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-            {signals.map((sig, idx) => {
-              const revealed = stage >= 4 || (stage === 3 && idx < revealedSignals);
-              const color = !revealed
-                ? palette.textSecondary
-                : sig.ok === null
-                  ? palette.gold
-                  : sig.ok
-                    ? palette.green
-                    : palette.red;
-
-              return (
-                <div
-                  key={sig.label}
-                  className="glass-subcard rounded-xl p-3 transition-opacity duration-200"
-                  style={{ opacity: revealed ? 1 : 0.45 }}
-                >
-                  <div className="text-[11px]" style={{ color: palette.textSecondary }}>
-                    {sig.label}
-                  </div>
-                  <div className="mt-1 font-display text-lg font-bold tabular-nums" style={{ color }}>
-                    {revealed ? sig.value : 'SCANNING...'}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Issue Severity & Passed Checks Summary */}
-          <div className="glass-subcard rounded-xl p-4 grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
-            <div>
-              <div className="flex items-center gap-1" style={{ color: palette.red }}>
-                <AlertOctagon className="h-3.5 w-3.5" aria-hidden="true" />
-                Critical
-              </div>
-              <div className="mt-1 font-display text-xl font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {issueCounts?.critical ?? 0}
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-1" style={{ color: palette.gold }}>
-                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                High Priority
-              </div>
-              <div className="mt-1 font-display text-xl font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {issueCounts?.high ?? 0}
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-1" style={{ color: palette.blue }}>
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                Medium / Warn
-              </div>
-              <div className="mt-1 font-display text-xl font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {warnings}
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-1" style={{ color: palette.green }}>
-                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                HTML Analyzed
-              </div>
-              <div className="mt-1 font-display text-xl font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {coverage?.detailed?.htmlAnalysis.analyzedHtmlPages ?? coverage?.fetchedCount ?? 0}
-              </div>
-            </div>
-          </div>
         </div>
       </div>
     </section>

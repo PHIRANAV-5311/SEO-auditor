@@ -3,8 +3,11 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
+import { useTheme } from '@/components/Providers';
+import { SeonexaCubeMark } from '@/components/SeonexaLogo';
 
 export default function RegisterPage() {
+  const { palette } = useTheme();
   const [name, setName] = useState('');
   const [organizationName, setOrganizationName] = useState('');
   const [email, setEmail] = useState('');
@@ -19,12 +22,7 @@ export default function RegisterPage() {
     try {
       await apiFetch('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify({
-          name,
-          organizationName: organizationName || undefined,
-          email,
-          password,
-        }),
+        body: JSON.stringify({ name, organizationName: organizationName || undefined, email, password }),
       });
       window.location.href = '/dashboard';
     } catch (err) {
@@ -35,60 +33,26 @@ export default function RegisterPage() {
 
   return (
     <div className="mx-auto max-w-md px-4 py-16">
-      <div className="glass-card rounded-2xl p-6 space-y-5">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">Create Account</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Enable persistent audit history, 10,000-page crawls, and encrypted API integrations.
-          </p>
+      <div className="seonexa-card rounded-2xl p-6 space-y-5">
+        <div className="flex items-center gap-2.5">
+          <SeonexaCubeMark size={26} />
+          <div>
+            <h1 className="font-display text-xl font-bold" style={{ color: 'var(--text-primary)' }}>Create Account</h1>
+            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unlock 10,000-page crawls, history comparison, and API integrations.</p>
+          </div>
         </div>
         <form onSubmit={handleSubmit} className="space-y-3 text-sm">
-          <input
-            type="text"
-            required
-            placeholder="Full name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full rounded-xl border border-white/10 bg-[#0A0A0A] px-3.5 py-2.5 text-white"
-          />
-          <input
-            type="text"
-            placeholder="Organization / Workspace name (optional)"
-            value={organizationName}
-            onChange={(e) => setOrganizationName(e.target.value)}
-            className="w-full rounded-xl border border-white/10 bg-[#0A0A0A] px-3.5 py-2.5 text-white"
-          />
-          <input
-            type="email"
-            required
-            placeholder="Email address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-xl border border-white/10 bg-[#0A0A0A] px-3.5 py-2.5 text-white"
-          />
-          <input
-            type="password"
-            required
-            minLength={8}
-            placeholder="Password (min 8 chars)"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-xl border border-white/10 bg-[#0A0A0A] px-3.5 py-2.5 text-white"
-          />
-          {error && <div className="text-xs text-[#FF00E5]">{error}</div>}
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-xl bg-[#00F0FF] py-2.5 font-semibold text-[#0A0A0A] hover:bg-[#00F0FF]/90 disabled:opacity-60"
-          >
+          <input type="text" required placeholder="Full name" value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-xl border px-3.5 py-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }} />
+          <input type="text" placeholder="Organization / Workspace name (optional)" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} className="w-full rounded-xl border px-3.5 py-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }} />
+          <input type="email" required placeholder="Email address" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-xl border px-3.5 py-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }} />
+          <input type="password" required minLength={8} placeholder="Password (min 8 chars)" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded-xl border px-3.5 py-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }} />
+          {error && <div role="alert" className="text-xs" style={{ color: palette.red }}>{error}</div>}
+          <button type="submit" disabled={loading} className="seonexa-cta-gradient w-full rounded-xl py-2.5 font-semibold disabled:opacity-60">
             {loading ? 'Creating account...' : 'Create Account'}
           </button>
         </form>
-        <div className="text-xs text-slate-400 text-center">
-          Already registered?{' '}
-          <Link href="/login" className="text-[#00F0FF] hover:underline">
-            Sign in
-          </Link>
+        <div className="text-xs text-center" style={{ color: 'var(--text-secondary)' }}>
+          Already registered? <Link href="/login" style={{ color: palette.cyan }} className="hover:underline">Sign in</Link>
         </div>
       </div>
     </div>

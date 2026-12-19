@@ -7,8 +7,9 @@ export type ThemeMode = 'dark' | 'light';
 
 export interface SeonexaThemePalette {
   background: string;
+  secondaryBackground: string;
   surface: string;
-  surfaceSecondary: string;
+  elevated: string;
   border: string;
   textPrimary: string;
   textSecondary: string;
@@ -16,38 +17,40 @@ export interface SeonexaThemePalette {
   blue: string;
   violet: string;
   green: string;
-  gold: string;
+  orange: string;
   red: string;
 }
 
 export const DARK_PALETTE: SeonexaThemePalette = {
   background: '#050A15',
-  surface: '#0B1527',
-  surfaceSecondary: '#101F35',
-  border: '#263B59',
-  textPrimary: '#EAF4FF',
-  textSecondary: '#92A8C4',
-  cyan: '#00E6FF',
-  blue: '#438DFF',
-  violet: '#A77AFF',
-  green: '#32E5A0',
-  gold: '#FFCA72',
-  red: '#FF637F',
+  secondaryBackground: '#071326',
+  surface: '#0A1930',
+  elevated: '#0D203B',
+  border: 'rgba(0, 217, 255, 0.22)',
+  textPrimary: '#F4F8FF',
+  textSecondary: '#91A5C2',
+  cyan: '#00D9FF',
+  blue: '#168BFF',
+  violet: '#8657FF',
+  green: '#16E6A0',
+  orange: '#FFAA35',
+  red: '#FF4D65',
 };
 
 export const LIGHT_PALETTE: SeonexaThemePalette = {
   background: '#F3F7FC',
+  secondaryBackground: '#EAF1FA',
   surface: '#FFFFFF',
-  surfaceSecondary: '#EAF1FA',
-  border: '#CBD9EB',
-  textPrimary: '#12243D',
-  textSecondary: '#506783',
+  elevated: '#F8FBFF',
+  border: 'rgba(15, 23, 42, 0.14)',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
   cyan: '#007F9E',
-  blue: '#2369CF',
-  violet: '#7448C7',
-  green: '#168453',
-  gold: '#986000',
-  red: '#C93656',
+  blue: '#1D63D8',
+  violet: '#6D3DF2',
+  green: '#0E9F6E',
+  orange: '#C26D00',
+  red: '#D92D4B',
 };
 
 interface ThemeContextValue {
@@ -104,7 +107,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const value = useMemo<ThemeContextValue>(
     () => ({
       theme,
-      palette: theme === 'light' ? LIGHT_PALETTE : DARK_PALETTE,
+      palette: theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE,
       prefersReducedMotion,
       toggleTheme,
       setTheme: applyTheme,

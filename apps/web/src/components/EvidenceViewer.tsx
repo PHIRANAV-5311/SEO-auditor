@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { ChevronDown, ChevronRight, FileSearch } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertOctagon, AlertTriangle, ChevronDown, ChevronRight, FileSearch, Info, Search } from 'lucide-react';
+import { useTheme } from '@/components/Providers';
 
 export interface FindingWithEvidence {
   id: string;
@@ -31,170 +32,169 @@ export interface FindingWithEvidence {
   } | null;
 }
 
-export function EvidenceViewer({ findings }: { findings: FindingWithEvidence[] }) {
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+export function EvidenceViewer({
+  findings,
+  defaultCategory = 'all',
+}: {
+  findings: FindingWithEvidence[];
+  defaultCategory?: string;
+}) {
+  const { palette } = useTheme();
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>(defaultCategory);
   const [severityFilter, setSeverityFilter] = useState<string>('all');
   const [expandedId, setExpandedId] = useState<string | null>(findings[0]?.id ?? null);
 
-  const filtered = findings.filter((f) => {
-    if (categoryFilter !== 'all' && f.category !== categoryFilter) return false;
-    if (severityFilter !== 'all' && f.severity !== severityFilter) return false;
-    return true;
-  });
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return findings.filter((f) => {
+      if (categoryFilter !== 'all' && f.category !== categoryFilter) return false;
+      if (severityFilter !== 'all' && f.severity !== severityFilter) return false;
+      if (q) {
+        const hay = `${f.title} ${f.ruleId} ${f.affectedUrl} ${f.evidence?.detectedValue ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [findings, categoryFilter, severityFilter, search]);
+
+  const sevColor = (sev: string) => {
+    if (sev === 'Critical') return palette.red;
+    if (sev === 'High') return palette.orange;
+    if (sev === 'Medium') return palette.cyan;
+    return palette.green;
+  };
 
   return (
-    <div className="glass-card rounded-2xl p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <div className="seonexa-card rounded-2xl p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <FileSearch className="h-4 w-4 text-[#00F0FF]" />
-          <h3 className="font-display text-base font-semibold text-white">
-            Evidence Viewer ({filtered.length} findings)
+          <FileSearch className="h-4 w-4" style={{ color: palette.cyan }} aria-hidden="true" />
+          <h3 className="font-display text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+            Evidence &amp; Diagnostic Inspector ({filtered.length})
           </h3>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5" style={{ color: 'var(--text-secondary)' }} />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search rule, URL or evidence..."
+              aria-label="Search audit evidence"
+              className="rounded-lg border pl-8 pr-2.5 py-1.5 w-52"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            />
+          </div>
+
           <select
             aria-label="Filter findings by category"
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="rounded-lg border border-white/10 bg-[#111318] px-2.5 py-1.5 text-xs text-slate-200"
+            className="rounded-lg border px-2.5 py-1.5"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
           >
             <option value="all">All Categories</option>
             <option value="technical">Technical SEO</option>
             <option value="onpage">On-Page SEO</option>
-            <option value="speed">Performance</option>
+            <option value="speed">Speed &amp; CWV</option>
             <option value="aeo">AEO</option>
             <option value="offpage">Off-Page</option>
           </select>
+
           <select
             aria-label="Filter findings by severity"
             value={severityFilter}
             onChange={(e) => setSeverityFilter(e.target.value)}
-            className="rounded-lg border border-white/10 bg-[#111318] px-2.5 py-1.5 text-xs text-slate-200"
+            className="rounded-lg border px-2.5 py-1.5"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
           >
             <option value="all">All Severities</option>
             <option value="Critical">Critical</option>
             <option value="High">High</option>
             <option value="Medium">Medium</option>
             <option value="Low">Low</option>
-            <option value="Informational">Informational</option>
           </select>
         </div>
       </div>
 
-      <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
-        {filtered.length === 0 ? (
-          <div className="rounded-xl border border-white/10 p-6 text-center text-xs text-slate-400">
-            No findings match the selected filters.
-          </div>
-        ) : (
-          filtered.slice(0, 100).map((f) => {
-            const isOpen = expandedId === f.id;
-            const sevColor =
-              f.severity === 'Critical'
-                ? 'text-[#FF00E5] border-[#FF00E5]/40 bg-[#FF00E5]/10'
-                : f.severity === 'High'
-                  ? 'text-amber-300 border-amber-400/40 bg-amber-400/10'
-                  : 'text-[#00F0FF] border-[#00F0FF]/30 bg-[#00F0FF]/10';
-
+      {filtered.length === 0 ? (
+        <div className="seonexa-subcard rounded-xl p-6 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+          No findings match the current filter.
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {filtered.map((f) => {
+            const expanded = expandedId === f.id;
+            const col = sevColor(f.severity);
             return (
-              <div key={f.id} className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+              <div key={f.id} className="seonexa-subcard rounded-xl overflow-hidden">
                 <button
                   type="button"
-                  onClick={() => setExpandedId(isOpen ? null : f.id)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.03] transition"
+                  onClick={() => setExpandedId(expanded ? null : f.id)}
+                  className="w-full px-4 py-3 text-left flex flex-wrap items-center justify-between gap-3 hover:bg-white/[0.02]"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    {isOpen ? <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" /> : <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />}
-                    <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold uppercase ${sevColor}`}>
-                      {f.severity}
-                    </span>
-                    <span className="truncate text-sm font-medium text-white">{f.title}</span>
-                    {f.isHeuristic && (
-                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-300">Heuristic</span>
+                    {expanded ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
+                    {f.severity === 'Critical' ? (
+                      <AlertOctagon className="h-4 w-4 shrink-0" style={{ color: col }} />
+                    ) : f.severity === 'High' ? (
+                      <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: col }} />
+                    ) : (
+                      <Info className="h-4 w-4 shrink-0" style={{ color: col }} />
                     )}
+                    <div className="min-w-0">
+                      <div className="font-semibold text-xs truncate" style={{ color: 'var(--text-primary)' }}>{f.title}</div>
+                      <div className="font-mono text-[11px] truncate" style={{ color: palette.cyan }}>{f.affectedUrl}</div>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 text-[11px] text-slate-400">
-                    <span className="hidden sm:inline max-w-[240px] truncate font-mono">{f.affectedUrl}</span>
-                    <span className="rounded bg-white/5 px-1.5 py-0.5">{f.confidence}</span>
+                  <div className="flex items-center gap-2 text-[10px] font-mono shrink-0">
+                    <span className="rounded-full border px-2 py-0.5 font-semibold" style={{ borderColor: col, color: col }}>{f.severity}</span>
+                    <span className="rounded-full border px-2 py-0.5 uppercase" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>{f.category}</span>
+                    <span style={{ color: 'var(--text-secondary)' }}>{f.confidence}</span>
                   </div>
                 </button>
 
-                {isOpen && (
-                  <div className="border-t border-white/10 bg-black/30 p-4 text-xs space-y-2.5">
-                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                {expanded && (
+                  <div className="border-t px-4 py-3 space-y-2 text-xs" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-primary)' }}>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                       <div>
-                        <span className="text-slate-400">URL: </span>
-                        <span className="font-mono text-[#00F0FF] break-all">{f.evidence?.url ?? f.affectedUrl}</span>
+                        <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>Detected Value: </span>
+                        <span className="font-mono break-all" style={{ color: col }}>{f.evidence?.detectedValue ?? 'See affected URL'}</span>
                       </div>
                       <div>
-                        <span className="text-slate-400">Detection Method: </span>
-                        <span className="text-slate-200">{f.detectionMethod} ({f.ruleId})</span>
-                      </div>
-                      {f.evidence?.targetUrl && (
-                        <div>
-                          <span className="text-slate-400">Target URL: </span>
-                          <span className="font-mono text-[#00F0FF] break-all">{f.evidence.targetUrl}</span>
-                        </div>
-                      )}
-                      {(f.evidence?.httpMethod || f.evidence?.statusCode !== undefined || f.evidence?.statusSource) && (
-                        <div>
-                          <span className="text-slate-400">HTTP Provenance: </span>
-                          <span className="font-mono text-slate-200">
-                            {f.evidence.httpMethod ?? 'GET'} · {f.evidence.statusCode ?? 'N/A'} · {f.evidence.statusSource ?? 'UNKNOWN'}
-                          </span>
-                        </div>
-                      )}
-                      {typeof f.evidence?.uniqueSourcePagesCount === 'number' && typeof f.evidence?.rawOccurrencesCount === 'number' && (
-                        <div>
-                          <span className="text-slate-400">Root-Cause Scope: </span>
-                          <span className="text-slate-200">
-                            {f.evidence.uniqueSourcePagesCount} pages · {f.evidence.rawOccurrencesCount} occurrences
-                          </span>
-                        </div>
-                      )}
-                      <div>
-                        <span className="text-slate-400">Detected Value: </span>
-                        <span className="text-rose-300 break-all">{f.evidence?.detectedValue ?? 'N/A'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Expected Condition: </span>
-                        <span className="text-[#39FF14]">{f.evidence?.expectedCondition ?? 'N/A'}</span>
+                        <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>Expected Condition: </span>
+                        <span style={{ color: 'var(--text-primary)' }}>{f.evidence?.expectedCondition ?? 'Meets standard criteria'}</span>
                       </div>
                     </div>
 
-                    {f.evidence?.htmlElement && (
-                      <div>
-                        <div className="text-slate-400 mb-1">HTML Element Snapshot:</div>
-                        <pre className="overflow-x-auto rounded-lg border border-white/10 bg-[#0A0A0A] p-2.5 font-mono text-[11px] text-slate-200">
-                          {f.evidence.htmlElement}
-                        </pre>
-                      </div>
-                    )}
+                    <div className="flex flex-wrap gap-3 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      <span>Rule: <code style={{ color: palette.cyan }}>{f.ruleId}</code></span>
+                      <span>Method: {f.detectionMethod}</span>
+                      {f.evidence?.statusCode && <span>HTTP Status: <strong>{f.evidence.statusCode}</strong></span>}
+                      {f.evidence?.statusSource && <span>Source: <code>{f.evidence.statusSource}</code></span>}
+                      {f.evidence?.uniqueSourcePagesCount != null && <span>Affected Pages: <strong>{f.evidence.uniqueSourcePagesCount}</strong></span>}
+                      {f.evidence?.rawOccurrencesCount != null && <span>Occurrences: <strong>{f.evidence.rawOccurrencesCount}</strong></span>}
+                    </div>
 
                     {f.evidence?.responseHeadersJson && Object.keys(f.evidence.responseHeadersJson).length > 0 && (
-                      <div>
-                        <div className="text-slate-400 mb-1">Response Headers:</div>
-                        <pre className="overflow-x-auto rounded-lg border border-white/10 bg-[#0A0A0A] p-2.5 font-mono text-[11px] text-slate-300">
-                          {JSON.stringify(f.evidence.responseHeadersJson, null, 2)}
-                        </pre>
-                      </div>
+                      <pre className="rounded-lg border p-2.5 text-[10px] font-mono overflow-x-auto" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                        {JSON.stringify(f.evidence.responseHeadersJson, null, 2)}
+                      </pre>
                     )}
 
-                    <div className="text-slate-300">
-                      <span className="text-slate-400">Confidence Rationale: </span>
-                      {f.confidenceExplanation}
-                    </div>
-                    <div className="text-slate-200">
-                      <span className="text-slate-400">Remediation: </span>
-                      {f.remediationGuidance}
+                    <div className="pt-1" style={{ color: 'var(--text-primary)' }}>
+                      <strong>Recommended Action: </strong>{f.remediationGuidance}
                     </div>
                   </div>
                 )}
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import {
   CRAWLER_REGISTRY,
@@ -12,6 +13,7 @@ import {
   parseRobotsTxt,
   parseSitemapXml,
 } from '@seo-auditor/crawler';
+import { inspectLlmsTxt } from '@seo-auditor/aeo-engine';
 
 describe('URL Normalization & Scope Management', () => {
   it('normalizes scheme/host/ports/fragments while preserving and sorting query parameters', () => {
@@ -184,5 +186,53 @@ describe('Sitemap XML & XXE Security', () => {
     expect(ext.images[2]?.hasAltAttr).toBe(false);
     expect(ext.structuredData[0]?.validJson).toBe(true);
     expect(ext.structuredData[0]?.types).toEqual(['Article']);
+  });
+});
+
+describe('llms.txt SPA HTML Fallback Rejection', () => {
+  it('marks HTTP 200 HTML SPA fallback on /llms.txt as non-existent', async () => {
+    const server = createServer((req, res) => {
+      if (req.url === '/llms.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><head><title>SPA</title></head><body><div id="root"></div></body></html>');
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      const res = await inspectLlmsTxt(`http://127.0.0.1:${port}`, { allowLoopbackForTesting: true, allowedPorts: undefined });
+      expect(res.exists).toBe(false);
+      expect(res.statusCode).toBe(200);
+      expect(res.note).toMatch(/HTML SPA fallback/i);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('recognizes genuine plain-text /llms.txt', async () => {
+    const server = createServer((req, res) => {
+      if (req.url === '/llms.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
+        res.end('# Site Summary\n\n- [Guide](https://example.com/guide)\n');
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      const res = await inspectLlmsTxt(`http://127.0.0.1:${port}`, { allowLoopbackForTesting: true, allowedPorts: undefined });
+      expect(res.exists).toBe(true);
+      expect(res.hasMarkdownHeadings).toBe(true);
+      expect(res.referencedUrlsCount).toBe(1);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
