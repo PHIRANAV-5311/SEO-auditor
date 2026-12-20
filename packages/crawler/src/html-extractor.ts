@@ -9,6 +9,7 @@ export interface ExtractedHeading {
   level: number;
   text: string;
   isHidden: boolean;
+  inChromeRegion?: boolean;
 }
 
 export interface ExtractedCanonicalTag {
@@ -22,6 +23,8 @@ export interface ExtractedLink {
   rawHref: string;
   resolvedUrl: string | null;
   anchorText: string;
+  accessibleName?: string;
+  inChromeRegion?: boolean;
   rel: string;
   linkType: LinkType;
   isInternal: boolean;
@@ -150,7 +153,10 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
   const hasMultipleCanonicals = canonicals.length > 1;
   const hasConflictingCanonicals = new Set(nonEmptyResolved).size > 1;
 
-  const metaRobots = $('meta[name="robots" i]').attr('content')?.trim() ?? null;
+  const robotsContent = $('meta[name="robots" i]').attr('content')?.trim() ?? '';
+  const googlebotContent = $('meta[name="googlebot" i]').attr('content')?.trim() ?? '';
+  const combinedRobots = [robotsContent, googlebotContent].filter(Boolean).join(', ');
+  const metaRobots = combinedRobots.length > 0 ? combinedRobots : null;
   const lang = $('html').attr('lang')?.trim() ?? null;
 
   const openGraph: Record<string, string> = {};
@@ -199,8 +205,10 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
       $el.attr('hidden') !== undefined ||
       style.includes('display:none') ||
       style.includes('visibility:hidden');
+    const inChromeRegion =
+      $el.closest('nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"]').length > 0;
 
-    headings.push({ level, text, isHidden });
+    headings.push({ level, text, isHidden, inChromeRegion });
     if (level === 1 && text) {
       if (isHidden) hiddenH1Texts.push(text);
       else h1Texts.push(text);
@@ -218,6 +226,13 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
     const rawHref = $el.attr('href')?.trim() ?? '';
     const rel = ($el.attr('rel') ?? '').toLowerCase();
     const anchorText = $el.text().replace(/\s+/g, ' ').trim();
+    const ariaLabel = $el.attr('aria-label')?.trim() ?? '';
+    const titleAttr = $el.attr('title')?.trim() ?? '';
+    const imgAlt = $el.find('img[alt]').first().attr('alt')?.trim() ?? '';
+    // Per W3C ARIA AccName, aria-label overrides inner visible text
+    const accessibleName = ariaLabel || anchorText || titleAttr || imgAlt;
+    const inChromeRegion =
+      $el.closest('nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"]').length > 0;
     const classAttr = $el.attr('class') ?? '';
     const dataCfEmail = $el.attr('data-cfemail') ?? null;
     const hasCfEmailChild = $el.find('[data-cfemail], .__cf_email__').length > 0;
@@ -334,6 +349,8 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
       rawHref,
       resolvedUrl,
       anchorText,
+      accessibleName,
+      inChromeRegion,
       rel,
       linkType,
       isInternal,
@@ -359,7 +376,10 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
     const alt = hasAltAttr ? altRaw.trim() : null;
     const role = $(el).attr('role')?.toLowerCase();
     const ariaHidden = $(el).attr('aria-hidden') === 'true';
-    const isDecorative = (hasAltAttr && alt === '') || role === 'presentation' || role === 'none' || ariaHidden;
+    const wAttr = $(el).attr('width')?.trim() ?? null;
+    const hAttr = $(el).attr('height')?.trim() ?? null;
+    const isTrackingPixel = wAttr === '1' && hAttr === '1';
+    const isDecorative = (hasAltAttr && alt === '') || role === 'presentation' || role === 'none' || ariaHidden || isTrackingPixel;
     images.push({
       src,
       resolvedSrc,

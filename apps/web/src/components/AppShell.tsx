@@ -97,15 +97,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       onMouseLeave={() => setOpenMenu(null)}
                       className="seonexa-card absolute left-0 top-7 w-64 rounded-xl p-2 space-y-1 z-50"
                     >
-                      <Link href="/#engines" onClick={() => setOpenMenu(null)} className="block rounded-lg px-3 py-2 hover:bg-white/5">
+                      <Link href="/#engines" onClick={() => setOpenMenu(null)} className="seonexa-menu-item block rounded-lg px-3 py-2">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>5 Intelligence Engines</div>
                         <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Technical, On-Page, Speed, AEO &amp; Off-Page</div>
                       </Link>
-                      <Link href="/#audit-config" onClick={() => setOpenMenu(null)} className="block rounded-lg px-3 py-2 hover:bg-white/5">
+                      <Link href="/#audit-config" onClick={() => setOpenMenu(null)} className="seonexa-menu-item block rounded-lg px-3 py-2">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>Audit Configuration</div>
                         <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Crawl limits, concurrency &amp; Chromium profiles</div>
                       </Link>
-                      <Link href="/dashboard" onClick={() => setOpenMenu(null)} className="block rounded-lg px-3 py-2 hover:bg-white/5">
+                      <Link href="/dashboard" onClick={() => setOpenMenu(null)} className="seonexa-menu-item block rounded-lg px-3 py-2">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>Intelligence Workspace</div>
                         <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Historical audits &amp; PDF exports</div>
                       </Link>
@@ -127,11 +127,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       onMouseLeave={() => setOpenMenu(null)}
                       className="seonexa-card absolute left-0 top-7 w-64 rounded-xl p-2 space-y-1 z-50"
                     >
-                      <Link href="/#use-cases" onClick={() => setOpenMenu(null)} className="block rounded-lg px-3 py-2 hover:bg-white/5">
+                      <Link href="/#use-cases" onClick={() => setOpenMenu(null)} className="seonexa-menu-item block rounded-lg px-3 py-2">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>SEO &amp; Growth Teams</div>
                         <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Root-cause grouping &amp; score projections</div>
                       </Link>
-                      <Link href="/integrations" onClick={() => setOpenMenu(null)} className="block rounded-lg px-3 py-2 hover:bg-white/5">
+                      <Link href="/integrations" onClick={() => setOpenMenu(null)} className="seonexa-menu-item block rounded-lg px-3 py-2">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>AI Search &amp; Backlinks</div>
                         <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>GSC, PageSpeed, Moz, Ahrefs &amp; Semrush</div>
                       </Link>
@@ -157,11 +157,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       onMouseLeave={() => setOpenMenu(null)}
                       className="seonexa-card absolute left-0 top-7 w-56 rounded-xl p-2 space-y-1 z-50"
                     >
-                      <Link href="/crawler" onClick={() => setOpenMenu(null)} className="block rounded-lg px-3 py-2 hover:bg-white/5">
+                      <Link href="/crawler" onClick={() => setOpenMenu(null)} className="seonexa-menu-item block rounded-lg px-3 py-2">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>SEONEXABot Specs</div>
                         <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>User-Agent &amp; robots compliance</div>
                       </Link>
-                      <Link href="/#faq" onClick={() => setOpenMenu(null)} className="block rounded-lg px-3 py-2 hover:bg-white/5">
+                      <Link href="/#faq" onClick={() => setOpenMenu(null)} className="seonexa-menu-item block rounded-lg px-3 py-2">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>FAQ &amp; Methodology</div>
                         <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Deterministic v5.0.0 rubric details</div>
                       </Link>
@@ -237,21 +237,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  // Workspace Sidebar Layout (Panel 3 Reference)
-  const navItems = [
-    { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, active: pathname === '/dashboard' },
-    { href: '/', label: 'Audits', icon: Activity, active: pathname.startsWith('/audits') },
-    { href: '/settings#projects', label: 'Projects', icon: FolderKanban, active: false },
-    { href: '/integrations', label: 'Integrations', icon: PlugZap, active: pathname.startsWith('/integrations') },
-    { href: '/dashboard#reports', label: 'Reports', icon: FileBarChart2, active: false },
-    { href: '/settings', label: 'Settings', icon: Settings, active: pathname === '/settings' },
-    { href: '/admin', label: 'Admin', icon: ShieldAlert, active: pathname.startsWith('/admin') },
+  // Enterprise Workspace Sidebar Layout
+  const navGroups = [
+    {
+      label: 'Intelligence',
+      items: [
+        { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, active: pathname === '/dashboard' },
+        { href: '/', label: 'Audits', icon: Activity, active: pathname.startsWith('/audits') },
+        { href: '/settings#projects', label: 'Projects', icon: FolderKanban, active: false },
+      ],
+    },
+    {
+      label: 'Platform',
+      items: [
+        { href: '/integrations', label: 'Integrations', icon: PlugZap, active: pathname.startsWith('/integrations') },
+        { href: '/dashboard#reports', label: 'Reports', icon: FileBarChart2, active: false },
+        { href: '/settings', label: 'Settings', icon: Settings, active: pathname === '/settings' },
+        { href: '/admin', label: 'Admin', icon: ShieldAlert, active: pathname.startsWith('/admin') },
+      ],
+    },
   ];
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-4">
       <div className="space-y-6">
-        <div className="flex items-center justify-between px-1">
+        <div className="flex items-center justify-between px-1.5 pt-0.5">
           <Link href="/" onClick={() => setMobileOpen(false)}>
             <BrandLogo compact />
           </Link>
@@ -266,28 +276,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        <nav aria-label="Workspace Sidebar Navigation" className="space-y-1 text-xs">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.label}
-                href={item.href}
-                onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 font-medium transition ${
-                  item.active ? 'seonexa-cta-gradient font-semibold' : 'hover:bg-white/5'
-                }`}
-                style={
-                  item.active
-                    ? undefined
-                    : { color: 'var(--text-secondary)' }
-                }
+        <nav aria-label="Workspace Sidebar Navigation" className="space-y-5 text-xs">
+          {navGroups.map((group) => (
+            <div key={group.label} className="space-y-1">
+              <div
+                className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em]"
+                style={{ color: 'var(--text-secondary)' }}
               >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+                {group.label}
+              </div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.label}
+                    href={item.href}
+                    onClick={() => setMobileOpen(false)}
+                    className={`seonexa-menu-item flex items-center gap-2.5 rounded-lg px-3 py-2 font-medium transition border-l-2 ${
+                      item.active ? 'font-semibold' : 'border-transparent'
+                    }`}
+                    style={
+                      item.active
+                        ? {
+                            borderColor: palette.cyan,
+                            backgroundColor: theme === 'dark' ? 'rgba(56, 189, 248, 0.10)' : 'rgba(2, 132, 199, 0.08)',
+                            color: 'var(--text-primary)',
+                          }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                  >
+                    <Icon
+                      className="h-4 w-4 shrink-0"
+                      style={{ color: item.active ? palette.cyan : 'var(--text-secondary)' }}
+                      aria-hidden="true"
+                    />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
         </nav>
       </div>
 
@@ -344,13 +372,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="min-h-screen flex seonexa-grid-bg">
+    <div className="min-h-screen flex" style={{ backgroundColor: 'var(--bg-primary)' }}>
       {/* Desktop Fixed Sidebar */}
       <aside
         className="hidden lg:block w-60 shrink-0 border-r sticky top-0 h-screen"
         style={{
           borderColor: 'var(--border-subtle)',
-          backgroundColor: theme === 'dark' ? '#071326' : '#FFFFFF',
+          backgroundColor: theme === 'dark' ? '#0A101D' : '#FFFFFF',
         }}
       >
         {sidebarContent}
@@ -364,7 +392,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="relative w-64 max-w-[80vw] h-full border-r z-10"
             style={{
               borderColor: 'var(--border-subtle)',
-              backgroundColor: theme === 'dark' ? '#071326' : '#FFFFFF',
+              backgroundColor: theme === 'dark' ? '#0A101D' : '#FFFFFF',
             }}
           >
             {sidebarContent}
@@ -374,12 +402,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
+        {/* Desktop Slim Enterprise Top Bar */}
+        <header
+          className="hidden lg:flex h-12 items-center justify-between border-b px-6 sticky top-0 z-30 backdrop-blur-md"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            backgroundColor: theme === 'dark' ? 'rgba(7, 11, 20, 0.86)' : 'rgba(255, 255, 255, 0.92)',
+          }}
+        >
+          <div className="flex items-center gap-2.5 text-xs">
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>SEONEXA Enterprise Workspace</span>
+            <span style={{ color: 'var(--border-strong)' }}>/</span>
+            <span className="font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              {pathname.startsWith('/audits') ? 'Audit Intelligence' : pathname === '/dashboard' ? 'Overview' : pathname.replace('/', '') || 'Workspace'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <span
+              className="rounded-md border px-2 py-0.5 font-mono text-[10px]"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)', backgroundColor: 'var(--bg-elevated)' }}
+            >
+              Rubric v5.0.0
+            </span>
+            <Link
+              href="/"
+              className="seonexa-cta-gradient rounded-lg px-3 py-1.5 text-[11px] font-semibold"
+            >
+              + New Audit
+            </Link>
+          </div>
+        </header>
+
         {/* Compact Mobile/Tablet Header */}
         <header
           className="lg:hidden sticky top-0 z-30 flex items-center justify-between border-b px-4 py-3 backdrop-blur-xl"
           style={{
             borderColor: 'var(--border-subtle)',
-            backgroundColor: theme === 'dark' ? 'rgba(5, 10, 21, 0.86)' : 'rgba(255, 255, 255, 0.92)',
+            backgroundColor: theme === 'dark' ? 'rgba(7, 11, 20, 0.90)' : 'rgba(255, 255, 255, 0.94)',
           }}
         >
           <button

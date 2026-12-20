@@ -31,13 +31,13 @@ import { API_BASE_URL, apiFetch } from '@/lib/api';
 import { createEmptyTopology, mergeTelemetryEvent } from '@/lib/telemetry';
 import { useTheme } from '@/components/Providers';
 import { ScoreReveal } from '@/components/ScoreReveal';
-import { DashboardHeroSection, type PillarRow } from '@/components/DashboardHeroSection';
+import { DashboardHeroSection, type PersistedSeveritySummary, type PillarRow } from '@/components/DashboardHeroSection';
 import { CrawlCoveragePanel } from '@/components/CrawlCoveragePanel';
 import { TelemetryCommandCenter } from '@/components/TelemetryCommandCenter';
 import { CriticalIssueSpotlight } from '@/components/CriticalIssueSpotlight';
 import { AuditReportPreview } from '@/components/AuditReportPreview';
 import { RecommendationsPanel, type RecommendationRow } from '@/components/RecommendationsPanel';
-import { EvidenceViewer, type FindingWithEvidence } from '@/components/EvidenceViewer';
+import { EvidenceViewer, type FindingWithEvidence, type GroupedFindingSummary } from '@/components/EvidenceViewer';
 import { ProjectionPanel } from '@/components/ProjectionPanel';
 import {
   HistoryComparisonPanel,
@@ -171,6 +171,11 @@ export default function AuditDashboardPage() {
 
   const [results, setResults] = useState<AuditResultsResponse | null>(null);
   const [findings, setFindings] = useState<FindingWithEvidence[]>([]);
+  const [findingsTotalCount, setFindingsTotalCount] = useState<number>(0);
+  const [findingsSeveritySummary, setFindingsSeveritySummary] = useState<PersistedSeveritySummary | null>(null);
+  const [findingsGroupedSummary, setFindingsGroupedSummary] = useState<GroupedFindingSummary[]>([]);
+  const [findingsPage, setFindingsPage] = useState<number>(1);
+  const [loadingMoreFindings, setLoadingMoreFindings] = useState<boolean>(false);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [comparison, setComparison] = useState<HistoryComparison | null>(null);
   const [telemetry, setTelemetry] = useState<AuditTelemetryResponse | null>(null);
@@ -189,8 +194,17 @@ export default function AuditDashboardPage() {
       setResults(res);
 
       if (res.audit.status === 'completed') {
-        const fRes = await apiFetch<{ findings: FindingWithEvidence[] }>(`/api/audits/${id}/findings?limit=250`);
+        const fRes = await apiFetch<{
+          totalCount: number;
+          severitySummary?: PersistedSeveritySummary;
+          groupedSummary?: GroupedFindingSummary[];
+          findings: FindingWithEvidence[];
+        }>(`/api/audits/${id}/findings?limit=250&page=1`);
         setFindings(fRes.findings);
+        setFindingsTotalCount(fRes.totalCount ?? fRes.findings.length);
+        setFindingsSeveritySummary(fRes.severitySummary ?? null);
+        setFindingsGroupedSummary(fRes.groupedSummary ?? []);
+        setFindingsPage(1);
 
         const hRes = await apiFetch<{ history: HistoryEntry[]; comparison: HistoryComparison | null }>(
           `/api/audits/${id}/history`,
@@ -254,6 +268,25 @@ export default function AuditDashboardPage() {
 
     return () => es.close();
   }, [id, loadData]);
+
+  const handleLoadMoreFindings = async () => {
+    if (loadingMoreFindings) return;
+    setLoadingMoreFindings(true);
+    try {
+      const nextPage = findingsPage + 1;
+      const fRes = await apiFetch<{ findings: FindingWithEvidence[] }>(
+        `/api/audits/${id}/findings?limit=250&page=${nextPage}`,
+      );
+      setFindings((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        const extra = fRes.findings.filter((x) => !seen.has(x.id));
+        return [...prev, ...extra];
+      });
+      setFindingsPage(nextPage);
+    } finally {
+      setLoadingMoreFindings(false);
+    }
+  };
 
   const handleRerun = async () => {
     setRerunning(true);
@@ -485,6 +518,7 @@ export default function AuditDashboardPage() {
             scoreStatus={overallScore.status}
             pillars={pillarScores}
             findings={findings}
+            severitySummary={findingsSeveritySummary}
             history={history}
             scoreDelta={comparison?.scoreDelta}
             aeoDelta={comparison?.aeoDelta}
@@ -571,8 +605,16 @@ export default function AuditDashboardPage() {
           <div className="flex flex-wrap gap-2 border-b pb-2.5" style={{ borderColor: 'var(--border-subtle)' }} role="tablist" aria-label="Intelligence Engines">
             {[
               { key: 'overview', label: 'Overview & Projections', icon: Activity },
-              { key: 'technical', label: `Technical SEO (${findings.filter((f) => f.category === 'technical').length})`, icon: Wrench },
-              { key: 'onpage', label: `On-Page SEO (${findings.filter((f) => f.category === 'onpage').length})`, icon: Globe },
+              {
+                key: 'technical',
+                label: `Technical SEO (${pillarScores.find((p) => p.pillar === 'technical')?.findingCount ?? findings.filter((f) => f.category === 'technical').length})`,
+                icon: Wrench,
+              },
+              {
+                key: 'onpage',
+                label: `On-Page SEO (${pillarScores.find((p) => p.pillar === 'onpage')?.findingCount ?? findings.filter((f) => f.category === 'onpage').length})`,
+                icon: Globe,
+              },
               { key: 'speed', label: 'Website Performance', icon: Gauge },
               { key: 'aeo', label: 'AEO & AI Search Readiness', icon: Bot },
               { key: 'offpage', label: 'Off-Page SEO', icon: Link2 },
@@ -605,16 +647,42 @@ export default function AuditDashboardPage() {
               <div id="history-comparison">
                 <HistoryComparisonPanel history={history} comparison={comparison} />
               </div>
-              <EvidenceViewer findings={findings} defaultCategory="all" />
+              <EvidenceViewer
+                findings={findings}
+                defaultCategory="all"
+                persistedTotalCount={findingsTotalCount}
+                groupedSummary={findingsGroupedSummary}
+                hasMore={findings.length < findingsTotalCount}
+                loadingMore={loadingMoreFindings}
+                onLoadMore={handleLoadMoreFindings}
+              />
             </div>
           )}
 
           {activeTab === 'technical' && (
-            <EvidenceViewer key="ev-technical" findings={findings} defaultCategory="technical" />
+            <EvidenceViewer
+              key="ev-technical"
+              findings={findings}
+              defaultCategory="technical"
+              persistedTotalCount={findingsTotalCount}
+              groupedSummary={findingsGroupedSummary}
+              hasMore={findings.length < findingsTotalCount}
+              loadingMore={loadingMoreFindings}
+              onLoadMore={handleLoadMoreFindings}
+            />
           )}
 
           {activeTab === 'onpage' && (
-            <EvidenceViewer key="ev-onpage" findings={findings} defaultCategory="onpage" />
+            <EvidenceViewer
+              key="ev-onpage"
+              findings={findings}
+              defaultCategory="onpage"
+              persistedTotalCount={findingsTotalCount}
+              groupedSummary={findingsGroupedSummary}
+              hasMore={findings.length < findingsTotalCount}
+              loadingMore={loadingMoreFindings}
+              onLoadMore={handleLoadMoreFindings}
+            />
           )}
 
           {activeTab === 'speed' && (

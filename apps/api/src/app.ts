@@ -1062,12 +1062,24 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     if (!ctx) return;
 
     const page = Math.max(1, Number(req.query.page ?? 1));
-    const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 50)));
+    const limit = Math.min(1000, Math.max(1, Number(req.query.limit ?? 50)));
     const offset = (page - 1) * limit;
 
     const conditions = [eq(auditFindings.auditId, ctx.audit.id)];
     if (req.query.category) conditions.push(eq(auditFindings.category, req.query.category));
     if (req.query.severity) conditions.push(eq(auditFindings.severity, req.query.severity));
+
+    const allMatchingFindings = await db
+      .select({
+        id: auditFindings.id,
+        ruleId: auditFindings.ruleId,
+        category: auditFindings.category,
+        severity: auditFindings.severity,
+        title: auditFindings.title,
+        affectedUrl: auditFindings.affectedUrl,
+      })
+      .from(auditFindings)
+      .where(and(...conditions));
 
     const findingsRows = await db
       .select()
@@ -1079,9 +1091,69 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     const evRows = await db.select().from(findingEvidence).where(eq(findingEvidence.auditId, ctx.audit.id));
     const evByFinding = new Map(evRows.map((e) => [e.findingId, e]));
 
+    const severitySummary = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0 };
+    const groupMap = new Map<
+      string,
+      {
+        ruleId: string;
+        category: string;
+        severity: string;
+        title: string;
+        urls: Set<string>;
+        rawOccurrencesCount: number;
+        persistedRecordsCount: number;
+        sampleUrl: string;
+      }
+    >();
+    const allAffectedUrls = new Set<string>();
+    let totalRawOccurrences = 0;
+
+    for (const row of allMatchingFindings) {
+      if (row.severity === 'Critical') severitySummary.Critical++;
+      else if (row.severity === 'High') severitySummary.High++;
+      else if (row.severity === 'Medium') severitySummary.Medium++;
+      else if (row.severity === 'Informational') severitySummary.Informational++;
+      else severitySummary.Low++;
+
+      allAffectedUrls.add(row.affectedUrl);
+      const ev = evByFinding.get(row.id);
+      const matchOcc = ev?.detectedValue?.match(/^(\d+)\s+(?:informative images|generic internal anchors)/i);
+      const occ = matchOcc ? Number(matchOcc[1]) : 1;
+      totalRawOccurrences += occ;
+
+      const grp = groupMap.get(row.ruleId) ?? {
+        ruleId: row.ruleId,
+        category: row.category,
+        severity: row.severity,
+        title: row.title,
+        urls: new Set<string>(),
+        rawOccurrencesCount: 0,
+        persistedRecordsCount: 0,
+        sampleUrl: row.affectedUrl,
+      };
+      grp.urls.add(row.affectedUrl);
+      grp.rawOccurrencesCount += occ;
+      grp.persistedRecordsCount++;
+      groupMap.set(row.ruleId, grp);
+    }
+
     return {
       page,
       limit,
+      totalCount: allMatchingFindings.length,
+      affectedPagesCount: allAffectedUrls.size,
+      totalRawOccurrences,
+      severitySummary,
+      groupedSummary: Array.from(groupMap.values()).map((g) => ({
+        ruleId: g.ruleId,
+        category: g.category,
+        severity: g.severity,
+        title: g.title,
+        affectedPagesCount: g.urls.size,
+        rawOccurrencesCount: g.rawOccurrencesCount,
+        persistedRecordsCount: g.persistedRecordsCount,
+        sampleUrl: g.sampleUrl,
+      })),
       findings: findingsRows.map((f) => ({
         ...f,
         evidence: evByFinding.get(f.id) ?? null,

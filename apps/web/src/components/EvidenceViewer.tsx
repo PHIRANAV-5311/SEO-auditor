@@ -32,17 +32,40 @@ export interface FindingWithEvidence {
   } | null;
 }
 
+export interface GroupedFindingSummary {
+  ruleId: string;
+  category: string;
+  severity: string;
+  title: string;
+  affectedPagesCount: number;
+  rawOccurrencesCount: number;
+  persistedRecordsCount: number;
+  sampleUrl: string;
+}
+
 export function EvidenceViewer({
   findings,
   defaultCategory = 'all',
+  persistedTotalCount,
+  groupedSummary,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: {
   findings: FindingWithEvidence[];
   defaultCategory?: string;
+  persistedTotalCount?: number;
+  groupedSummary?: GroupedFindingSummary[];
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
 }) {
   const { palette } = useTheme();
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>(defaultCategory);
   const [severityFilter, setSeverityFilter] = useState<string>('all');
+  const [viewMode, setViewMode] = useState<'all' | 'grouped'>('all');
+  const [visibleLimit, setVisibleLimit] = useState(40);
   const [expandedId, setExpandedId] = useState<string | null>(findings[0]?.id ?? null);
 
   const filtered = useMemo(() => {
@@ -57,6 +80,79 @@ export function EvidenceViewer({
       return true;
     });
   }, [findings, categoryFilter, severityFilter, search]);
+
+  const metricsSummary = useMemo(() => {
+    if (groupedSummary && groupedSummary.length > 0 && !search.trim()) {
+      const relevantGroups = groupedSummary.filter((g) => {
+        if (categoryFilter !== 'all' && g.category !== categoryFilter) return false;
+        if (severityFilter !== 'all' && g.severity !== severityFilter) return false;
+        return true;
+      });
+      const persistedSum = relevantGroups.reduce((s, g) => s + g.persistedRecordsCount, 0);
+      const occSum = relevantGroups.reduce((s, g) => s + g.rawOccurrencesCount, 0);
+      const affectedSum = relevantGroups.reduce((s, g) => s + g.affectedPagesCount, 0);
+      return {
+        issueGroups: relevantGroups.map((g) => ({
+          ruleId: g.ruleId,
+          title: g.title,
+          category: g.category,
+          severity: g.severity,
+          affectedCount: g.affectedPagesCount,
+          occurrences: g.rawOccurrencesCount,
+          recordsCount: g.persistedRecordsCount,
+          sampleUrl: g.sampleUrl,
+          remediation: findings.find((f) => f.ruleId === g.ruleId)?.remediationGuidance ?? '',
+        })),
+        issueGroupsCount: relevantGroups.length,
+        affectedPagesCount: affectedSum,
+        rawOccurrencesCount: occSum,
+        persistedRecordsCount: persistedSum,
+        loadedRecordsCount: filtered.length,
+      };
+    }
+
+    const groups = new Map<string, { ruleId: string; title: string; category: string; severity: string; urls: Set<string>; occurrences: number; items: FindingWithEvidence[] }>();
+    const allUrls = new Set<string>();
+    let totalOccurrences = 0;
+    for (const f of filtered) {
+      allUrls.add(f.affectedUrl);
+      const occ = f.evidence?.rawOccurrencesCount ?? 1;
+      totalOccurrences += occ;
+      const g = groups.get(f.ruleId) ?? {
+        ruleId: f.ruleId,
+        title: f.title,
+        category: f.category,
+        severity: f.severity,
+        urls: new Set<string>(),
+        occurrences: 0,
+        items: [],
+      };
+      g.urls.add(f.affectedUrl);
+      g.occurrences += occ;
+      g.items.push(f);
+      groups.set(f.ruleId, g);
+    }
+    return {
+      issueGroups: Array.from(groups.values()).map((g) => ({
+        ruleId: g.ruleId,
+        title: g.title,
+        category: g.category,
+        severity: g.severity,
+        affectedCount: g.urls.size,
+        occurrences: g.occurrences,
+        recordsCount: g.items.length,
+        sampleUrl: g.items[0]?.affectedUrl ?? '',
+        remediation: g.items[0]?.remediationGuidance ?? '',
+      })),
+      issueGroupsCount: groups.size,
+      affectedPagesCount: allUrls.size,
+      rawOccurrencesCount: totalOccurrences,
+      persistedRecordsCount: persistedTotalCount ?? filtered.length,
+      loadedRecordsCount: filtered.length,
+    };
+  }, [filtered, groupedSummary, categoryFilter, severityFilter, search, findings, persistedTotalCount]);
+
+  const visibleFindings = useMemo(() => filtered.slice(0, visibleLimit), [filtered, visibleLimit]);
 
   const sevColor = (sev: string) => {
     if (sev === 'Critical') return palette.red;
@@ -107,7 +203,10 @@ export function EvidenceViewer({
           <select
             aria-label="Filter findings by severity"
             value={severityFilter}
-            onChange={(e) => setSeverityFilter(e.target.value)}
+            onChange={(e) => {
+              setSeverityFilter(e.target.value);
+              setVisibleLimit(40);
+            }}
             className="rounded-lg border px-2.5 py-1.5"
             style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
           >
@@ -117,6 +216,42 @@ export function EvidenceViewer({
             <option value="Medium">Medium</option>
             <option value="Low">Low</option>
           </select>
+
+          <button
+            type="button"
+            onClick={() => setViewMode((v) => (v === 'all' ? 'grouped' : 'all'))}
+            className="rounded-lg border px-2.5 py-1.5 font-mono transition"
+            style={{
+              borderColor: viewMode === 'grouped' ? palette.cyan : 'var(--border-subtle)',
+              backgroundColor: viewMode === 'grouped' ? 'rgba(0, 217, 255, 0.12)' : 'var(--bg-elevated)',
+              color: viewMode === 'grouped' ? palette.cyan : 'var(--text-primary)',
+            }}
+          >
+            {viewMode === 'grouped' ? 'Grouped View' : 'Evidence List'}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 text-[11px] font-mono">
+        <div className="seonexa-subcard rounded-lg px-3 py-2 flex items-center justify-between">
+          <span style={{ color: 'var(--text-secondary)' }}>Issue Groups</span>
+          <strong style={{ color: palette.cyan }}>{metricsSummary.issueGroupsCount}</strong>
+        </div>
+        <div className="seonexa-subcard rounded-lg px-3 py-2 flex items-center justify-between">
+          <span style={{ color: 'var(--text-secondary)' }}>Affected Pages</span>
+          <strong style={{ color: 'var(--text-primary)' }}>{metricsSummary.affectedPagesCount}</strong>
+        </div>
+        <div className="seonexa-subcard rounded-lg px-3 py-2 flex items-center justify-between">
+          <span style={{ color: 'var(--text-secondary)' }}>Raw Occurrences</span>
+          <strong style={{ color: 'var(--text-primary)' }}>{metricsSummary.rawOccurrencesCount}</strong>
+        </div>
+        <div className="seonexa-subcard rounded-lg px-3 py-2 flex items-center justify-between">
+          <span style={{ color: 'var(--text-secondary)' }}>Persisted</span>
+          <strong style={{ color: 'var(--text-primary)' }}>{metricsSummary.persistedRecordsCount}</strong>
+        </div>
+        <div className="seonexa-subcard rounded-lg px-3 py-2 flex items-center justify-between">
+          <span style={{ color: 'var(--text-secondary)' }}>Loaded Records</span>
+          <strong style={{ color: palette.green }}>{metricsSummary.loadedRecordsCount}</strong>
         </div>
       </div>
 
@@ -124,9 +259,34 @@ export function EvidenceViewer({
         <div className="seonexa-subcard rounded-xl p-6 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
           No findings match the current filter.
         </div>
+      ) : viewMode === 'grouped' ? (
+        <div className="space-y-2">
+          {metricsSummary.issueGroups.map((grp) => {
+            const col = sevColor(grp.severity);
+            return (
+              <div key={grp.ruleId} className="seonexa-subcard rounded-xl p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-xs" style={{ color: 'var(--text-primary)' }}>{grp.title}</div>
+                    <div className="font-mono text-[10px] mt-0.5" style={{ color: palette.cyan }}>{grp.ruleId}</div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
+                    <span className="rounded-full border px-2 py-0.5 font-semibold" style={{ borderColor: col, color: col }}>{grp.severity}</span>
+                    <span>Affected: <strong>{grp.affectedCount}</strong></span>
+                    <span>Occurrences: <strong>{grp.occurrences}</strong></span>
+                    <span>Records: <strong>{grp.recordsCount}</strong></span>
+                  </div>
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Sample: <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{grp.sampleUrl}</span>{grp.remediation ? ` — ${grp.remediation}` : ''}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className="space-y-2">
-          {filtered.map((f) => {
+          {visibleFindings.map((f) => {
             const expanded = expandedId === f.id;
             const col = sevColor(f.severity);
             return (
@@ -193,6 +353,31 @@ export function EvidenceViewer({
               </div>
             );
           })}
+          {(filtered.length > visibleLimit || hasMore) && (
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-3 text-xs">
+              {filtered.length > visibleLimit && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((n) => n + 40)}
+                  className="rounded-lg border px-3.5 py-1.5 font-semibold transition hover:border-[var(--accent-cyan)]"
+                  style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-elevated)', color: palette.cyan }}
+                >
+                  Show 40 more ({filtered.length - visibleLimit} loaded remaining)
+                </button>
+              )}
+              {hasMore && onLoadMore && (
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={onLoadMore}
+                  className="rounded-lg border px-3.5 py-1.5 font-semibold transition hover:border-[var(--accent-cyan)] disabled:opacity-60"
+                  style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-elevated)', color: palette.green }}
+                >
+                  {loadingMore ? 'Loading next page...' : 'Load next 250 from API'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -13,7 +13,8 @@ import {
   parseRobotsTxt,
   parseSitemapXml,
 } from '@seo-auditor/crawler';
-import { inspectLlmsTxt } from '@seo-auditor/aeo-engine';
+import { inspectLlmsTxt, analyzeAeoReadiness } from '@seo-auditor/aeo-engine';
+import { analyzeTechnicalSeo, analyzeOnPageSeo, isNoindexDirective, type CrawledPageRecord } from '@seo-auditor/seo-engine';
 
 describe('URL Normalization & Scope Management', () => {
   it('normalizes scheme/host/ports/fragments while preserving and sorting query parameters', () => {
@@ -234,5 +235,144 @@ describe('llms.txt SPA HTML Fallback Rejection', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('marks thin/boilerplate /llms.txt as low quality and awards reduced points', async () => {
+    const server = createServer((req, res) => {
+      if (req.url === '/llms.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('ok');
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      const res = await inspectLlmsTxt(`http://127.0.0.1:${port}`, { allowLoopbackForTesting: true, allowedPorts: undefined });
+      expect(res.exists).toBe(true);
+      expect(res.isQualityContent).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe('Phase 3-5 Accuracy: Self-Canonical Noindex, Chrome Regions, Accessible Links & Template Questions', () => {
+  const mkPage = (url: string, html: string, opts: Partial<CrawledPageRecord> = {}): CrawledPageRecord => ({
+    url,
+    finalUrl: url,
+    httpMethod: 'GET',
+    statusCode: 200,
+    statusSource: 'ORIGIN_HTTP_RESPONSE',
+    receivedHttpResponse: true,
+    resourceType: 'HTML_PAGE',
+    contentType: 'text/html',
+    headers: {},
+    responseTimeMs: 40,
+    responseBytes: html.length,
+    depth: 1,
+    inSitemap: false,
+    robotsBlocked: false,
+    redirectChain: [],
+    hasRedirectLoop: false,
+    rawExtracted: extractHtmlData(html, url),
+    renderedExtracted: null,
+    renderSuccess: false,
+    consoleErrors: [],
+    failedResources: [],
+    rawVsRenderedDiff: null,
+    ...opts,
+  });
+
+  it('does not flag self-canonical with noindex as TECH_CANONICAL_CONFLICT, while flagging noindex in sitemap', () => {
+    const accountPage = mkPage(
+      'https://example.com/my-account/',
+      '<html><head><title>Account</title><meta name="robots" content="noindex"><link rel="canonical" href="https://example.com/my-account/"></head><body><h1>Account</h1></body></html>',
+      { inSitemap: true },
+    );
+    const tech = analyzeTechnicalSeo({
+      seedOrigin: 'https://example.com',
+      robotsFetchOutcome: 'parsed',
+      robotsStatusCode: 200,
+      sitemapCount: 1,
+      sitemapErrors: [],
+      sitemapUrls: new Set(['https://example.com/my-account/']),
+      pages: [accountPage],
+    });
+    expect(tech.findings.some((f) => f.ruleId === 'TECH_CANONICAL_CONFLICT')).toBe(false);
+    expect(tech.findings.some((f) => f.ruleId === 'TECH_NOINDEX_IN_SITEMAP')).toBe(true);
+  });
+
+  it('ignores nav/footer empty headings, accessible aria-label icon links, and 1x1 tracking pixels', () => {
+    const p = mkPage(
+      'https://example.com/clean',
+      `<html><head><title>Clean</title><meta name="description" content="Valid description"></head>
+       <body>
+         <header><nav><h4></h4><a href="/home" aria-label="Go to homepage">more</a></nav></header>
+         <main><h1>Clean Title</h1><h2>Subtopic</h2><p>Main content body.</p><img src="/pixel.gif" width="1" height="1"></main>
+         <footer><h5></h5></footer>
+       </body></html>`,
+    );
+    const onpage = analyzeOnPageSeo([p]);
+    expect(onpage.findings.some((f) => f.ruleId === 'ONPAGE_HEADING_STRUCTURE')).toBe(false);
+    expect(onpage.findings.some((f) => f.ruleId === 'ONPAGE_GENERIC_ANCHORS')).toBe(false);
+    expect(onpage.findings.some((f) => f.ruleId === 'ONPAGE_IMAGES_MISSING_ALT')).toBe(false);
+  });
+
+  it('excludes repeated global template questions in AEO while counting page-specific questions', () => {
+    const pages = [
+      mkPage('https://example.com/p1', '<html><head><title>P1</title></head><body><main><h1>P1</h1><h2>Need Help?</h2></main></body></html>'),
+      mkPage('https://example.com/p2', '<html><head><title>P2</title></head><body><main><h1>P2</h1><h2>Need Help?</h2></main></body></html>'),
+      mkPage('https://example.com/p3', '<html><head><title>P3</title></head><body><main><h1>P3</h1><h2>Need Help?</h2><h2>How does pricing work?</h2></main></body></html>'),
+    ];
+    const aeo = analyzeAeoReadiness({
+      seedOrigin: 'https://example.com',
+      crawlerAccess: {},
+      llmsTxt: {
+        url: 'https://example.com/llms.txt',
+        exists: false,
+        statusCode: 404,
+        hasMarkdownHeadings: false,
+        referencedUrlsCount: 0,
+        brokenReferencedUrls: [],
+        note: 'missing',
+      },
+      pages,
+    });
+    const extSub = aeo.scoreBreakdown.subscores.find((s) => s.key === 'content_extractability');
+    expect(extSub?.details[0]).toContain('1/3');
+  });
+
+  it('matches GSC behavior for googlebot noindex, none, soft-404, and heading-level jumps', () => {
+    const gbPage = mkPage(
+      'https://example.com/gb-hidden',
+      '<html><head><title>Hidden</title><meta name="googlebot" content="noindex"></head><body><h1>Hidden</h1></body></html>',
+    );
+    expect(isNoindexDirective(gbPage.rawExtracted?.metaRobots ?? null, null)).toBe(true);
+
+    const soft404Page = mkPage(
+      'https://example.com/missing-item',
+      '<html><head><title>Page Not Found - 404</title></head><body><main><h1>Page Not Found</h1><p>Nothing found here.</p></main></body></html>',
+    );
+    const tech = analyzeTechnicalSeo({
+      seedOrigin: 'https://example.com',
+      robotsFetchOutcome: 'parsed',
+      robotsStatusCode: 200,
+      sitemapCount: 1,
+      sitemapErrors: [],
+      sitemapUrls: new Set(),
+      pages: [soft404Page],
+    });
+    expect(tech.findings.some((f) => f.ruleId === 'TECH_SOFT_404')).toBe(true);
+
+    const cardJumpPage = mkPage(
+      'https://example.com/cards',
+      '<html><head><title>Cards</title><meta name="description" content="Valid desc"></head><body><main><h1>Cards</h1><h4>Card Title</h4></main></body></html>',
+    );
+    const onpage = analyzeOnPageSeo([cardJumpPage]);
+    expect(onpage.findings.some((f) => f.ruleId === 'ONPAGE_HEADING_STRUCTURE')).toBe(false);
   });
 });

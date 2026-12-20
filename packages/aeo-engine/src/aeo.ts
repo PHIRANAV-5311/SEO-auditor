@@ -11,13 +11,20 @@ import {
   type RobotsEvaluationResult,
   type SsrfValidationOptions,
 } from '@seo-auditor/crawler';
-import { getEffectiveExtracted, isEligibleHtmlRecord, type CrawledPageRecord } from '@seo-auditor/seo-engine';
+import {
+  classifyPageType,
+  getEffectiveExtracted,
+  isEligibleHtmlRecord,
+  validateStructuredDataBlocks,
+  type CrawledPageRecord,
+} from '@seo-auditor/seo-engine';
 
 export interface LlmsTxtInspection {
   url: string;
   exists: boolean;
   statusCode: number | null;
   hasMarkdownHeadings: boolean;
+  isQualityContent?: boolean;
   referencedUrlsCount: number;
   brokenReferencedUrls: string[];
   note: string;
@@ -68,8 +75,15 @@ export async function inspectLlmsTxt(
     }
 
     const lines = res.bodyText.split(/\r?\n/);
+    const nonEmptyLines = lines.map((l) => l.trim()).filter(Boolean);
     const hasMarkdownHeadings = lines.some((l) => /^#{1,3}\s+\S/.test(l));
     const urlMatches = Array.from(res.bodyText.matchAll(/https?:\/\/[^\s)>\]"']+/g)).map((m) => m[0]);
+    const looksLikeErrorBoilerplate = /^(not found|404|403|forbidden|access denied|error)\b/i.test(bodyTrimmed);
+    const isQualityContent =
+      !looksLikeErrorBoilerplate &&
+      bodyTrimmed.length >= 40 &&
+      nonEmptyLines.length >= 2 &&
+      (hasMarkdownHeadings || urlMatches.length > 0 || nonEmptyLines.length >= 4);
     const uniqueRefs = Array.from(new Set(urlMatches)).slice(0, 10);
     const brokenReferencedUrls: string[] = [];
 
@@ -94,9 +108,12 @@ export async function inspectLlmsTxt(
       exists: true,
       statusCode: res.statusCode,
       hasMarkdownHeadings,
+      isQualityContent,
       referencedUrlsCount: urlMatches.length,
       brokenReferencedUrls,
-      note: 'Informational readiness signal verified; does not guarantee AI indexing or citations.',
+      note: isQualityContent
+        ? 'Informational readiness signal verified; does not guarantee AI indexing or citations.'
+        : 'File exists at /llms.txt but contains minimal, boilerplate, or unstructured content.',
     };
   } catch (err) {
     return {
@@ -205,6 +222,15 @@ export function analyzeAeoReadiness(params: {
     return Boolean(ext && !ext.isCloudflareChallengePage);
   });
 
+  // Exclude utility pages (account, checkout, attachment_utility) from editorial AEO content expectations
+  const classifiedPages = indexablePages.map((p) => {
+    const ext = getEffectiveExtracted(p);
+    return { page: p, ext, classification: classifyPageType(p.url, ext) };
+  });
+  const nonUtilityPages = classifiedPages.filter((c) => !c.classification.isUtilityPage);
+  const aeoContentCohort = nonUtilityPages.length > 0 ? nonUtilityPages : classifiedPages;
+  const excludedUtilityCount = classifiedPages.length - nonUtilityPages.length;
+
   const rawAccessibleRatio =
     indexablePages.length > 0
       ? indexablePages.filter((p) => (p.rawExtracted?.wordCount ?? 0) >= 50).length / indexablePages.length
@@ -215,39 +241,73 @@ export function analyzeAeoReadiness(params: {
   const searchRatio = searchTotal > 0 ? searchIndexingAllowed.length / searchTotal : 1;
   techScore += Math.round(searchRatio * 18);
   techScore += Math.round(rawAccessibleRatio * 9);
-  if (params.llmsTxt.exists) techScore += params.llmsTxt.brokenReferencedUrls.length === 0 ? 3 : 1;
+  if (params.llmsTxt.exists) {
+    const qualityOk = params.llmsTxt.isQualityContent !== false && params.llmsTxt.hasMarkdownHeadings;
+    techScore += qualityOk && params.llmsTxt.brokenReferencedUrls.length === 0 ? 3 : 1;
+  }
 
-  // 2. Structured Data (0-25 points)
-  const pagesWithValidJsonLd = indexablePages.filter((p) => {
-    const ext = getEffectiveExtracted(p);
-    return ext?.structuredData.some((s) => s.format === 'json-ld' && s.validJson);
+  // 2. Structured Data (0-25 points): split between valid syntax (10) & page-type relevance/conflict-free quality (15)
+  const pagesWithValidJsonLd = aeoContentCohort.filter(({ ext }) =>
+    ext?.structuredData.some((s) => s.format === 'json-ld' && s.validJson),
+  );
+  const pagesWithRelevantSchema = aeoContentCohort.filter(({ ext, classification }) => {
+    if (!ext) return false;
+    const sd = validateStructuredDataBlocks(ext.structuredData, classification.pageType);
+    const hasInvalid = sd.invalidBlocks.length > 0 || sd.entityConflicts.length > 0;
+    const allEligible = sd.eligibilityChecks.length === 0 || sd.eligibilityChecks.every((e) => e.eligibleForRichResult);
+    return sd.relevanceStatus === 'relevant' && !hasInvalid && allEligible;
   });
-  const schemaCoverage = indexablePages.length > 0 ? pagesWithValidJsonLd.length / indexablePages.length : 0;
-  const sdScore = Math.round(schemaCoverage * 25);
+  const cohortLen = Math.max(1, aeoContentCohort.length);
+  const schemaCoverage = aeoContentCohort.length > 0 ? pagesWithValidJsonLd.length / cohortLen : 0;
+  const relevanceCoverage = aeoContentCohort.length > 0 ? pagesWithRelevantSchema.length / cohortLen : 0;
+  const sdScore = Math.round(schemaCoverage * 10 + relevanceCoverage * 15);
 
   // 3. Entity Consistency & Source Attribution (0-20 points)
-  const hasOrgOrWebsiteSchema = indexablePages.some((p) => {
-    const ext = getEffectiveExtracted(p);
-    return ext?.structuredData.some((s) =>
+  const hasOrgOrWebsiteSchema = aeoContentCohort.some(({ ext }) =>
+    ext?.structuredData.some((s) =>
       s.types.some((t) => ['Organization', 'WebSite', 'LocalBusiness'].includes(t)),
-    );
-  });
-  const pagesWithAuthorOrDate = indexablePages.filter((p) => {
-    const ext = getEffectiveExtracted(p);
-    return Boolean(ext?.authorText || ext?.publishedDate || ext?.modifiedDate);
-  });
-  const attrRatio = indexablePages.length > 0 ? pagesWithAuthorOrDate.length / indexablePages.length : 0;
+    ),
+  );
+  const pagesWithAuthorOrDate = aeoContentCohort.filter(({ ext }) =>
+    Boolean(ext?.authorText || ext?.publishedDate || ext?.modifiedDate),
+  );
+  const attrRatio = aeoContentCohort.length > 0 ? pagesWithAuthorOrDate.length / cohortLen : 0;
   let entityScore = 0;
   if (hasOrgOrWebsiteSchema) entityScore += 12;
   entityScore += Math.round(attrRatio * 8);
 
-  // 4. Content Extractability Heuristics (0-25 points) with explicit per-page explanations
+  // 4. Content Extractability Heuristics (0-25 points) with repeated template-question exclusion
+  const questionPageFreq = new Map<string, number>();
+  const isQuestionText = (txt: string) => /(\?$|^(what|how|why|when|where|who|which|can|does|is)\b)/i.test(txt);
+  for (const { ext } of aeoContentCohort) {
+    if (!ext) continue;
+    const visibleH = ext.headings.filter((h) => !h.isHidden);
+    const primaryH = visibleH.filter((h) => !h.inChromeRegion);
+    const candidateH = primaryH.length > 0 ? primaryH : visibleH;
+    const pageQuestions = new Set(
+      candidateH
+        .map((h) => h.text.replace(/\s+/g, ' ').trim().toLowerCase())
+        .filter((t) => t.length > 0 && isQuestionText(t)),
+    );
+    for (const q of pageQuestions) {
+      questionPageFreq.set(q, (questionPageFreq.get(q) ?? 0) + 1);
+    }
+  }
+  const repeatedTemplateQuestions = new Set<string>();
+  if (aeoContentCohort.length >= 3) {
+    for (const [q, freq] of questionPageFreq.entries()) {
+      if (freq >= 3 && freq / aeoContentCohort.length >= 0.5) {
+        repeatedTemplateQuestions.add(q);
+      }
+    }
+  }
+
   let questionHeadingPages = 0;
   let factualNumericPages = 0;
   let selfContainedParaPages = 0;
   const pageEvidence: AeoPageEvidence[] = [];
 
-  for (const p of indexablePages) {
+  for (const { page: p, ext } of aeoContentCohort) {
     const ext = getEffectiveExtracted(p);
     if (!ext) continue;
     const hasSchema = ext.structuredData.some((s) => s.format === 'json-ld' && s.validJson);
@@ -255,9 +315,13 @@ export function analyzeAeoReadiness(params: {
       s.types.some((t) => ['Organization', 'WebSite', 'LocalBusiness'].includes(t)),
     );
     const hasAttribution = Boolean(ext.authorText || ext.publishedDate || ext.modifiedDate);
-    const hasQuestionHeading = ext.headings.some((h) =>
-      /(\?$|^(what|how|why|when|where|who|which|can|does|is)\b)/i.test(h.text),
-    );
+    const visibleH = ext.headings.filter((h) => !h.isHidden);
+    const primaryH = visibleH.filter((h) => !h.inChromeRegion);
+    const candidateH = primaryH.length > 0 ? primaryH : visibleH;
+    const hasQuestionHeading = candidateH.some((h) => {
+      const norm = h.text.replace(/\s+/g, ' ').trim().toLowerCase();
+      return norm.length > 0 && isQuestionText(norm) && !repeatedTemplateQuestions.has(norm);
+    });
     const hasFactualNumbers = /\b\d+(\.\d+)?(%|ms|s|kb|mb|gb|\$|€)?\b/.test(ext.mainContentText);
     const hasStructuredBody = ext.wordCount >= 120 && ext.headings.length >= 2;
 
@@ -290,7 +354,7 @@ export function analyzeAeoReadiness(params: {
     }
   }
 
-  const denom = Math.max(1, indexablePages.length);
+  const denom = Math.max(1, aeoContentCohort.length);
   const extractabilityScore = Math.min(
     25,
     Math.round(
@@ -335,7 +399,7 @@ export function analyzeAeoReadiness(params: {
           confidence: 'HIGH',
           isHeuristic: false,
           details: [
-            `${pagesWithValidJsonLd.length} of ${indexablePages.length} eligible HTML pages include valid JSON-LD.`,
+            `${pagesWithValidJsonLd.length} of ${aeoContentCohort.length} non-utility HTML pages include valid JSON-LD (${pagesWithRelevantSchema.length} have page-type-relevant, conflict-free schema).`,
           ],
         },
         {
@@ -348,7 +412,7 @@ export function analyzeAeoReadiness(params: {
           isHeuristic: true,
           details: [
             `Organization/WebSite schema detected: ${hasOrgOrWebsiteSchema ? 'Yes' : 'No'}`,
-            `Pages with author or publish/modified dates: ${pagesWithAuthorOrDate.length}/${indexablePages.length}`,
+            `Pages with author or publish/modified dates: ${pagesWithAuthorOrDate.length}/${aeoContentCohort.length}`,
           ],
         },
         {
@@ -356,12 +420,13 @@ export function analyzeAeoReadiness(params: {
           label: 'Content Extractability (Heuristic)',
           score: extractabilityScore,
           maxScore: 25,
-          evaluatedPagesCount: indexablePages.length,
+          evaluatedPagesCount: aeoContentCohort.length,
           confidence: 'MEDIUM',
           isHeuristic: true,
           details: [
-            `Heuristic signal: ${questionHeadingPages}/${indexablePages.length} HTML pages use question-style headings.`,
-            `Heuristic signal: ${factualNumericPages}/${indexablePages.length} HTML pages contain concrete numerical/factual context.`,
+            `Heuristic signal: ${questionHeadingPages}/${aeoContentCohort.length} non-utility HTML pages use page-specific question headings (${repeatedTemplateQuestions.size} repeated template question(s) excluded).`,
+            `Heuristic signal: ${factualNumericPages}/${aeoContentCohort.length} non-utility HTML pages contain concrete numerical/factual context.`,
+            ...(excludedUtilityCount > 0 ? [`Excluded ${excludedUtilityCount} utility page(s) (account/checkout/attachment) from editorial AEO scoring.`] : []),
             'Note: Question-based headings, first-sentence answers, and /llms.txt are heuristic signals, not proven AI ranking factors.',
           ],
         },

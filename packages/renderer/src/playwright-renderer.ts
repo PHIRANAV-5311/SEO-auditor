@@ -124,9 +124,15 @@ export class PlaywrightRenderer {
     });
 
     try {
-      // Enforce SSRF validation on every browser subrequest (scripts, images, CSS, iframes, XHR, WebSocket)
+      // Enforce SSRF validation & block heavy non-DOM media/fonts (when no screenshot needed)
       await context.route('**/*', async (route) => {
-        const reqUrl = route.request().url();
+        const req = route.request();
+        const resType = req.resourceType();
+        if (resType === 'media' || (!options.captureScreenshot && resType === 'font')) {
+          await route.abort('blockedbyclient');
+          return;
+        }
+        const reqUrl = req.url();
         if (reqUrl.startsWith('data:') || reqUrl.startsWith('blob:') || reqUrl === 'about:blank') {
           await route.continue();
           return;

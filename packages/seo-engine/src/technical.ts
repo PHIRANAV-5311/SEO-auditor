@@ -8,6 +8,7 @@ import {
 } from '@seo-auditor/shared';
 import { classifyVerificationStatus, type HttpFetchResult } from '@seo-auditor/crawler';
 import { getEffectiveExtracted, isEligibleHtmlRecord, type CrawledPageRecord } from './types.js';
+import { classifyPageType } from './page-classifier.js';
 import { validateStructuredDataBlocks } from './structured-data.js';
 
 export interface TechnicalAnalysisInput {
@@ -80,7 +81,7 @@ function makeFinding(
 
 export function isNoindexDirective(metaRobots: string | null, xRobotsTag: string | null): boolean {
   const combined = `${metaRobots ?? ''} ${xRobotsTag ?? ''}`.toLowerCase();
-  return /\bnoindex\b/.test(combined);
+  return /\b(noindex|none)\b/.test(combined);
 }
 
 function inferVerificationStatus(page: CrawledPageRecord): LinkVerificationStatus {
@@ -275,14 +276,24 @@ export function analyzeTechnicalSeo(input: TechnicalAnalysisInput): {
       );
     }
 
-    // 3. Soft-404 candidate detection (HTML only)
+    // 3. Soft-404 candidate detection (HTML only, GSC Soft-404 parity)
     if (isHtml && page.statusCode === 200 && extracted && !extracted.isCloudflareChallengePage) {
       const titleLower = (extracted.title ?? '').toLowerCase();
       if (
-        (/\b(404|page not found|not found)\b/.test(titleLower) && extracted.wordCount < 250) ||
-        (extracted.wordCount > 0 && extracted.wordCount < 40 && /\bnot found\b/i.test(extracted.mainContentText))
+        (/\b(404|page not found|not found|nothing found)\b/.test(titleLower) && extracted.wordCount < 250) ||
+        (extracted.wordCount > 0 && extracted.wordCount < 40 && /\b(not found|no results found|page doesn't exist)\b/i.test(extracted.mainContentText))
       ) {
         soft404CandidateCount++;
+        findings.push(
+          makeFinding('TECH_SOFT_404', page.url, {
+            url: page.url,
+            httpMethod: page.httpMethod ?? 'GET',
+            statusCode: page.statusCode,
+            statusSource,
+            detectedValue: `HTTP 200 with soft-404 signals (title="${extracted.title ?? ''}", words=${extracted.wordCount})`,
+            expectedCondition: 'Return HTTP 404/410 for missing pages or publish substantive 200 content',
+          }),
+        );
       }
     }
 
@@ -392,15 +403,24 @@ export function analyzeTechnicalSeo(input: TechnicalAnalysisInput): {
           ),
         );
       } else if (targetNoindex || canonicalTarget.robotsBlocked) {
-        findings.push(
-          makeFinding('TECH_CANONICAL_CONFLICT', page.url, {
-            url: page.url,
-            targetUrl: can.resolvedUrl,
-            detectedValue: `canonical="${can.resolvedUrl}" has conflicting directive (noindex=${targetNoindex}, robotsBlocked=${canonicalTarget.robotsBlocked})`,
-            expectedCondition: 'Canonical destination must be crawlable and indexable',
-            htmlElement: `<link rel="canonical" href="${can.rawHref}">`,
-          }),
-        );
+        const isSelfCanonical =
+          canonicalTarget.url === page.url ||
+          canonicalTarget.finalUrl === page.finalUrl ||
+          can.resolvedUrl === page.url ||
+          can.resolvedUrl === page.finalUrl;
+        // A noindex page with a self-referencing canonical is intentional; only flag if canonical
+        // points to a DIFFERENT URL that is noindex/blocked, or if the target is robots-blocked.
+        if (!isSelfCanonical || canonicalTarget.robotsBlocked) {
+          findings.push(
+            makeFinding('TECH_CANONICAL_CONFLICT', page.url, {
+              url: page.url,
+              targetUrl: can.resolvedUrl,
+              detectedValue: `canonical="${can.resolvedUrl}" has conflicting directive (noindex=${targetNoindex}, robotsBlocked=${canonicalTarget.robotsBlocked})`,
+              expectedCondition: 'Canonical destination must be crawlable and indexable',
+              htmlElement: `<link rel="canonical" href="${can.rawHref}">`,
+            }),
+          );
+        }
       }
     }
 
@@ -489,8 +509,9 @@ export function analyzeTechnicalSeo(input: TechnicalAnalysisInput): {
       );
     }
 
-    // 7. Structured data validation (HTML pages only)
-    const sdReport = validateStructuredDataBlocks(extracted.structuredData);
+    // 7. Structured data validation (HTML pages only, page-type aware + entity conflict check)
+    const pageClass = classifyPageType(page.url, extracted);
+    const sdReport = validateStructuredDataBlocks(extracted.structuredData, pageClass.pageType);
     for (const t of sdReport.detectedTypes) structuredDataTypes.add(t);
 
     for (const inv of sdReport.invalidBlocks) {
@@ -513,6 +534,15 @@ export function analyzeTechnicalSeo(input: TechnicalAnalysisInput): {
           }),
         );
       }
+    }
+    for (const conflict of sdReport.entityConflicts) {
+      findings.push(
+        makeFinding('TECH_INVALID_STRUCTURED_DATA', page.url, {
+          url: page.url,
+          detectedValue: conflict.note,
+          expectedCondition: `Consistent single ${conflict.schemaType} entity identity per page`,
+        }),
+      );
     }
   }
 

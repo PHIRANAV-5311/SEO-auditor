@@ -120,30 +120,31 @@ export function CriticalIssueSpotlight({
           </button>
         </div>
 
-        {/* Light Miniature Diagnostic Browser Frame (Panel 5 Reference) */}
+        {/* Enterprise Diagnostic Telemetry Card */}
         <div
-          className="md:col-span-5 rounded-xl border overflow-hidden shadow-md"
-          style={{ borderColor: 'var(--border-strong)', backgroundColor: '#F8FAFC', color: '#0F172A' }}
+          className="md:col-span-5 seonexa-subcard rounded-xl overflow-hidden"
+          style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <div className="flex items-center gap-1.5 border-b border-slate-200 bg-slate-100 px-3 py-1.5">
-            <span className="h-2 w-2 rounded-full bg-rose-500" />
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            <span className="ml-2 truncate font-mono text-[10px] text-slate-600">
-              {spotlight.evidence?.targetUrl ?? spotlight.affectedUrl}
-            </span>
+          <div
+            className="flex items-center justify-between border-b px-3.5 py-2 text-[10px] font-mono"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-secondary)' }}
+          >
+            <span className="truncate">{spotlight.evidence?.targetUrl ?? spotlight.affectedUrl}</span>
+            <span className="shrink-0 uppercase font-semibold" style={{ color: sevColor }}>{statusLabel}</span>
           </div>
-          <div className="p-4 flex flex-col items-center justify-center text-center space-y-1 min-h-[118px] bg-gradient-to-b from-white to-slate-50">
-            <Unlink className="h-6 w-6 text-rose-500" aria-hidden="true" />
+          <div className="p-4 flex flex-col items-center justify-center text-center space-y-1.5 min-h-[112px]">
+            <Unlink className="h-5 w-5" style={{ color: sevColor }} aria-hidden="true" />
             <div
-              className={`font-display font-extrabold text-rose-500 leading-tight break-all max-w-full ${
-                statusDisplay.length > 8 ? 'text-xs font-mono' : 'text-2xl'
+              className={`font-display font-bold leading-tight break-all max-w-full ${
+                statusDisplay.length > 8 ? 'text-xs font-mono' : 'text-2xl tabular-nums'
               }`}
+              style={{ color: sevColor }}
             >
               {statusDisplay}
             </div>
-            <div className="text-[11px] font-semibold text-slate-800">{statusLabel}</div>
-            <div className="text-[10px] font-mono truncate max-w-full text-slate-500">{spotlight.detectionMethod}</div>
+            <div className="text-[11px] font-mono truncate max-w-full" style={{ color: 'var(--text-secondary)' }}>
+              {spotlight.detectionMethod}
+            </div>
           </div>
         </div>
       </div>

@@ -904,12 +904,46 @@ export async function executeAuditPipeline(
       await Promise.all(Array.from({ length: Math.min(config.concurrency, 8) }, () => assetWorker()));
     }
 
-    // STAGE 3: PLAYWRIGHT JAVASCRIPT RENDERING & COMPARISON (eligible HTML 200 pages only)
+    // STAGE 3: PLAYWRIGHT JAVASCRIPT RENDERING & COMPARISON (selective targeted rendering)
     let renderedCount = 0;
     let renderFailedCount = 0;
-    const renderTargets = crawledRecords.filter(
+    const rawRenderCandidates = crawledRecords.filter(
       (p) => isEligibleHtmlRecord(p) && p.statusCode === 200 && !p.robotsBlocked && p.rawExtracted !== null,
     );
+    const renderReasonByUrl = new Map<string, 'homepage' | 'incomplete_raw_html' | 'template_sample' | 'crawl_sample'>();
+    const seenTemplatePrefixes = new Set<string>();
+    const renderTargets = [...rawRenderCandidates].sort((a, b) => {
+      const score = (rec: CrawledPageRecord): number => {
+        if (rec.depth === 0) {
+          renderReasonByUrl.set(rec.url, 'homepage');
+          return 0;
+        }
+        const ext = rec.rawExtracted;
+        const suspiciousRaw =
+          !ext ||
+          ext.wordCount < 40 ||
+          ext.h1Texts.length === 0 ||
+          ext.links.length < 3;
+        if (suspiciousRaw) {
+          renderReasonByUrl.set(rec.url, 'incomplete_raw_html');
+          return 1;
+        }
+        let prefix = '/';
+        try {
+          prefix = new URL(rec.url).pathname.split('/').filter(Boolean)[0] ?? '/';
+        } catch {
+          prefix = '/';
+        }
+        if (!seenTemplatePrefixes.has(prefix)) {
+          seenTemplatePrefixes.add(prefix);
+          renderReasonByUrl.set(rec.url, 'template_sample');
+          return 2;
+        }
+        renderReasonByUrl.set(rec.url, 'crawl_sample');
+        return 3;
+      };
+      return score(a) - score(b);
+    });
     const renderCap = config.maxRenderPages ?? deps.maxRenderPages ?? 15;
     let maxRender = Math.min(renderTargets.length, renderCap);
     let renderIdx = 0;

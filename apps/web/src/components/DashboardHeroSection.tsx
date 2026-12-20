@@ -40,6 +40,14 @@ export interface HistoryPoint {
   aeoReadinessScore: number | null;
 }
 
+export interface PersistedSeveritySummary {
+  Critical: number;
+  High: number;
+  Medium: number;
+  Low: number;
+  Informational?: number;
+}
+
 export function DashboardHeroSection({
   domainUrl,
   auditStatus,
@@ -52,6 +60,7 @@ export function DashboardHeroSection({
   scoreStatus,
   pillars,
   findings,
+  severitySummary,
   history,
   scoreDelta,
   aeoDelta,
@@ -67,6 +76,7 @@ export function DashboardHeroSection({
   scoreStatus: string;
   pillars: PillarRow[];
   findings: FindingSummaryItem[];
+  severitySummary?: PersistedSeveritySummary | null;
   history: HistoryPoint[];
   scoreDelta?: number | null;
   aeoDelta?: number | null;
@@ -74,6 +84,13 @@ export function DashboardHeroSection({
   const { palette, theme } = useTheme();
 
   const severityCounts = useMemo(() => {
+    if (severitySummary) {
+      const critical = severitySummary.Critical;
+      const high = severitySummary.High;
+      const medium = severitySummary.Medium;
+      const low = severitySummary.Low + (severitySummary.Informational ?? 0);
+      return { critical, high, medium, low, total: critical + high + medium + low };
+    }
     let critical = 0;
     let high = 0;
     let medium = 0;
@@ -85,7 +102,7 @@ export function DashboardHeroSection({
       else low++;
     }
     return { critical, high, medium, low, total: findings.length };
-  }, [findings]);
+  }, [findings, severitySummary]);
 
   const donutData = [
     { name: 'Critical', value: severityCounts.critical, color: palette.red },
@@ -146,38 +163,44 @@ export function DashboardHeroSection({
       {/* Left 8 Cols: Domain Banner + 4 Scorecards + 5 Intelligence Engine Cards (Panel 3 Reference) */}
       <div className="xl:col-span-8 flex flex-col gap-4 justify-between">
         {domainUrl && (
-          <div className="seonexa-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="seonexa-card rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              {/* Site Browser Thumbnail */}
+              {/* Enterprise Target Domain Badge */}
               <div
-                className="hidden sm:flex flex-col w-14 h-11 rounded-lg border overflow-hidden shrink-0"
-                style={{ borderColor: 'var(--border-strong)', backgroundColor: '#EAF1FA' }}
+                className="hidden sm:flex h-10 w-10 items-center justify-center rounded-lg border shrink-0"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: palette.cyan,
+                }}
                 aria-hidden="true"
               >
-                <div className="h-2.5 bg-slate-300/90 flex items-center gap-0.5 px-1.5">
-                  <span className="h-1 w-1 rounded-full bg-rose-400" />
-                  <span className="h-1 w-1 rounded-full bg-amber-400" />
-                  <span className="h-1 w-1 rounded-full bg-emerald-400" />
-                </div>
-                <div className="flex-1 p-1.5 space-y-1">
-                  <div className="h-1.5 w-8 rounded bg-sky-500/75" />
-                  <div className="h-1 w-full rounded bg-slate-400/50" />
-                </div>
+                <Globe className="h-5 w-5" />
               </div>
 
               <div className="min-w-0">
-                <div className="truncate font-display text-sm sm:text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                <div className="truncate font-display text-sm sm:text-base font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
                   {domainUrl}
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  <span className="capitalize">{auditStatus === 'completed' ? 'Audit completed' : `Audit ${auditStatus}`}</span>
-                  {timestampStr && <span>• {timestampStr}</span>}
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px] font-mono uppercase"
+                    style={{
+                      borderColor: auditStatus === 'completed' ? palette.green : palette.cyan,
+                      color: auditStatus === 'completed' ? palette.green : palette.cyan,
+                      backgroundColor: auditStatus === 'completed' ? 'rgba(16, 185, 129, 0.10)' : 'rgba(56, 189, 248, 0.10)',
+                    }}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: auditStatus === 'completed' ? palette.green : palette.cyan }} />
+                    {auditStatus === 'completed' ? 'Completed' : auditStatus}
+                  </span>
+                  {timestampStr && <span className="font-mono text-[11px]">{timestampStr}</span>}
                 </div>
               </div>
             </div>
 
             <div
-              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium capitalize shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium capitalize shrink-0"
               style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
             >
               {deviceProfile === 'mobile' ? (
@@ -262,7 +285,15 @@ export function DashboardHeroSection({
                   ? palette.cyan
                   : palette.red;
             return (
-              <div key={eng.key} className="seonexa-card seonexa-card-interactive rounded-2xl p-3.5 space-y-2 flex flex-col justify-between min-w-0">
+              <div
+                key={eng.key}
+                className="seonexa-card seonexa-card-interactive relative overflow-hidden rounded-xl p-3.5 space-y-2.5 flex flex-col justify-between min-w-0"
+              >
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 top-0 h-[2px]"
+                  style={{ backgroundColor: col, opacity: 0.8 }}
+                />
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                   <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: col }} aria-hidden="true" />
                   <span className="truncate" title={eng.label}>{eng.label}</span>

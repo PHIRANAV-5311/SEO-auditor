@@ -144,14 +144,19 @@ export default function LandingPage() {
               className="md:col-span-6 lg:col-span-6 space-y-5 relative z-20"
             >
               <div
-                className="font-display text-sm font-bold tracking-[0.24em] uppercase"
-                style={{ color: palette.cyan }}
+                className="inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-[11px] font-mono font-medium tracking-wider uppercase"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: palette.cyan,
+                }}
               >
-                SEONEXA
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: palette.green }} />
+                SEONEXA Enterprise · v5.0
               </div>
 
               <h1
-                className="font-display text-3xl font-bold tracking-tight leading-[1.08] sm:text-5xl xl:text-[52px]"
+                className="font-display text-3xl font-bold tracking-[-0.025em] leading-[1.08] sm:text-5xl xl:text-[50px]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 The Ultimate SEO &amp; AI Search Readiness Intelligence Platform
@@ -165,39 +170,39 @@ export default function LandingPage() {
                 Get comprehensive insights into your website&apos;s SEO, performance, and AI search readiness — all in one powerful platform.
               </p>
 
-              {/* Glowing Pill URL Submission Bar */}
+              {/* Enterprise URL Command Bar */}
               <form onSubmit={handleSubmit} className="max-w-xl space-y-3 pt-1">
                 <div
-                  className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-2xl sm:rounded-full border p-1.5 backdrop-blur-xl transition-all"
+                  className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-xl border p-1.5 backdrop-blur-xl transition-all"
                   style={{
-                    backgroundColor: theme === 'dark' ? 'rgba(7, 19, 38, 0.88)' : 'rgba(255, 255, 255, 0.96)',
-                    borderColor: focused ? palette.cyan : 'var(--border-strong)',
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: focused ? palette.cyan : 'var(--border-subtle)',
                     boxShadow: focused
-                      ? `0 0 0 1px ${palette.cyan}, 0 16px 40px -12px rgba(0, 217, 255, 0.42)`
-                      : '0 14px 32px -14px rgba(0, 217, 255, 0.24)',
+                      ? `0 0 0 1px ${palette.cyan}, 0 8px 24px -10px rgba(2, 132, 199, 0.35)`
+                      : 'var(--card-shadow)',
                   }}
                 >
-                  <div className="flex flex-1 items-center gap-2.5 pl-4 pr-2">
+                  <div className="flex flex-1 items-center gap-2.5 pl-3.5 pr-2">
                     <Link2 className="h-4 w-4 shrink-0" style={{ color: palette.cyan }} aria-hidden="true" />
                     <input
                       type="text"
                       aria-label="Enter your website URL"
-                      placeholder="Enter your website URL..."
+                      placeholder="https://your-domain.com"
                       value={url}
                       onFocus={() => setFocused(true)}
                       onBlur={() => setFocused(false)}
                       onChange={(e) => setUrl(e.target.value)}
-                      className="w-full bg-transparent py-2.5 text-sm focus:outline-none"
+                      className="w-full bg-transparent py-2 text-sm focus:outline-none"
                       style={{ color: 'var(--text-primary)' }}
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="seonexa-cta-gradient inline-flex items-center justify-center gap-2 rounded-xl sm:rounded-full px-6 py-2.5 text-sm font-semibold transition shrink-0 disabled:opacity-60"
+                    className="seonexa-cta-gradient inline-flex items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-xs font-semibold transition shrink-0 disabled:opacity-60"
                   >
-                    {submitting ? 'Starting...' : 'Start Audit'}
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    {submitting ? 'Starting...' : 'Run Audit'}
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -211,7 +216,7 @@ export default function LandingPage() {
                   </div>
                 )}
 
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     aria-expanded={configOpen}
@@ -230,11 +235,30 @@ export default function LandingPage() {
                     Advanced Settings
                     <ChevronDown className={`h-3.5 w-3.5 transition-transform ${configOpen ? 'rotate-180' : ''}`} />
                   </button>
+                  <span className="text-[11px] font-mono pl-1" style={{ color: 'var(--text-secondary)' }}>Try:</span>
+                  {['https://beautywares.in/', 'https://shantimotors.in/', 'https://example.com/'].map((sample) => (
+                    <button
+                      key={sample}
+                      type="button"
+                      onClick={() => {
+                        setUrl(sample);
+                        setError(null);
+                      }}
+                      className="rounded-full border px-2.5 py-1 text-[11px] font-mono transition hover:border-[var(--accent-cyan)]"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-elevated)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {sample.replace(/^https?:\/\/|\/$/g, '')}
+                    </button>
+                  ))}
                 </div>
               </form>
 
               {/* Feature Indicators (Fast Crawling / Enterprise Secure / AI-Powered Insights / Evidence-Verified) */}
-              <div className="grid grid-cols-2 gap-4 pt-5 sm:grid-cols-4 max-w-xl text-xs">
+              <div className="grid grid-cols-2 gap-3 pt-4 sm:grid-cols-4 max-w-xl text-xs">
                 {[
                   { icon: Zap, label: 'Fast Crawling', color: palette.orange },
                   { icon: ShieldCheck, label: 'Enterprise Secure', color: palette.cyan },
@@ -243,9 +267,17 @@ export default function LandingPage() {
                 ].map((item) => {
                   const Icon = item.icon;
                   return (
-                    <div key={item.label} className="flex items-center gap-2">
-                      <Icon className="h-4 w-4 shrink-0" style={{ color: item.color }} aria-hidden="true" />
-                      <span className="font-medium leading-tight" style={{ color: 'var(--text-primary)' }}>
+                    <div
+                      key={item.label}
+                      className="seonexa-subcard rounded-xl px-2.5 py-2 flex items-center gap-2 transition hover:border-[var(--border-strong)]"
+                    >
+                      <span
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border"
+                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                      >
+                        <Icon className="h-3.5 w-3.5" style={{ color: item.color }} aria-hidden="true" />
+                      </span>
+                      <span className="font-medium leading-tight text-[11px]" style={{ color: 'var(--text-primary)' }}>
                         {item.label}
                       </span>
                     </div>

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { SCORING_RULES, type NormalizedFinding } from '@seo-auditor/shared';
 import { getEffectiveExtracted, isEligibleHtmlRecord, type CrawledPageRecord } from './types.js';
 import { isNoindexDirective } from './technical.js';
+import { classifyPageType, type PageType } from './page-classifier.js';
 
 const GENERIC_ANCHORS = new Set([
   'click here',
@@ -102,6 +103,7 @@ export interface OnPageSummary {
   imagesMissingAltCount: number;
   nearDuplicatePairs: Array<{ urlA: string; urlB: string; similarity: number }>;
   averageReadabilityScore: number | null;
+  pageTypeCounts?: Record<PageType, number>;
 }
 
 export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
@@ -120,6 +122,18 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
   let missingH1Count = 0;
   let multipleH1Count = 0;
   let imagesMissingAltCount = 0;
+  const pageTypeCounts: Record<PageType, number> = {
+    homepage: 0,
+    product: 0,
+    category: 0,
+    blog: 0,
+    informational: 0,
+    contact: 0,
+    account: 0,
+    checkout: 0,
+    attachment_utility: 0,
+    other: 0,
+  };
 
   for (const page of pages) {
     if (!isEligibleHtmlRecord(page)) {
@@ -133,6 +147,8 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
     if (isNoindexDirective(ext.metaRobots, xRobots)) continue;
 
     pagesAnalyzed++;
+    const classification = classifyPageType(page.url, ext);
+    pageTypeCounts[classification.pageType] = (pageTypeCounts[classification.pageType] ?? 0) + 1;
 
     // 1. Title check (missing/empty + multiple title elements)
     if (!ext.title || ext.title.trim().length === 0) {
@@ -152,40 +168,43 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
       titleMap.set(normTitle, group);
     }
 
-    // 2. Meta description check
-    if (!ext.metaDescription || ext.metaDescription.trim().length === 0) {
+    // 2. Meta description check (skip utility pages like checkout/account/attachments)
+    if (!classification.isUtilityPage && (!ext.metaDescription || ext.metaDescription.trim().length === 0)) {
       missingDescriptions++;
       findings.push(
         makeOnPageFinding('ONPAGE_MISSING_META_DESCRIPTION', page.url, {
           url: page.url,
-          detectedValue: 'Missing or empty <meta name="description">',
+          detectedValue: `Missing or empty <meta name="description"> (pageType=${classification.pageType})`,
           expectedCondition: 'Provide an informative meta description for search snippets',
           htmlElement: '<head>',
         }),
       );
     }
 
-    // 3. Heading structure check (separated Low Missing H1 vs Informational Multiple H1 vs Hierarchy)
-    const emptyHeadings = ext.headings.filter((h) => h.text.length === 0);
+    // 3. Heading structure check (ignore hidden & chrome/nav/footer template headings)
+    const visibleHeadings = ext.headings.filter((h) => !h.isHidden);
+    const nonChromeHeadings = visibleHeadings.filter((h) => !h.inChromeRegion);
+    const contentHeadings = nonChromeHeadings.length > 0 ? nonChromeHeadings : visibleHeadings;
+    const emptyHeadings = contentHeadings.filter((h) => h.text.length === 0);
     let hasSkippedLevel = false;
-    for (let i = 1; i < ext.headings.length; i++) {
-      const prev = ext.headings[i - 1]!;
-      const curr = ext.headings[i]!;
+    for (let i = 1; i < contentHeadings.length; i++) {
+      const prev = contentHeadings[i - 1]!;
+      const curr = contentHeadings[i]!;
       if (curr.level - prev.level > 1) {
         hasSkippedLevel = true;
         break;
       }
     }
 
-    if (ext.h1Texts.length === 0) {
+    if (!classification.isUtilityPage && ext.h1Texts.length === 0) {
       missingH1Count++;
       findings.push(
         makeOnPageFinding('ONPAGE_MISSING_H1', page.url, {
           url: page.url,
           detectedValue:
             ext.hiddenH1Texts.length > 0
-              ? `0 visible H1s (${ext.hiddenH1Texts.length} hidden H1 element(s) found)`
-              : `0 H1 headings detected (total headings=${ext.headings.length})`,
+              ? `0 visible H1s (${ext.hiddenH1Texts.length} hidden H1 element(s) found, pageType=${classification.pageType})`
+              : `0 H1 headings detected (total headings=${contentHeadings.length}, pageType=${classification.pageType})`,
           expectedCondition: 'Include a visible semantic <h1> summarizing primary page topic',
         }),
       );
@@ -200,47 +219,59 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
       );
     }
 
-    if (emptyHeadings.length > 0 || hasSkippedLevel) {
+    if (emptyHeadings.length > 0) {
       findings.push(
         makeOnPageFinding('ONPAGE_HEADING_STRUCTURE', page.url, {
           url: page.url,
-          detectedValue: `emptyHeadings=${emptyHeadings.length}, skippedLevels=${hasSkippedLevel}`,
-          expectedCondition: 'Non-empty nested heading hierarchy (H1 -> H2 -> H3)',
+          detectedValue: `emptyHeadings=${emptyHeadings.length} (primary content headings=${contentHeadings.length})`,
+          expectedCondition: 'Non-empty semantic headings in primary content (Google Search Console ignores CSS/card heading-level jumps)',
         }),
       );
     }
 
-    // 4. Images missing alt (do NOT penalize decorative alt=""!)
-    for (const img of ext.images) {
-      if (!img.hasAltAttr && !img.isDecorative) {
-        imagesMissingAltCount++;
-        findings.push(
-          makeOnPageFinding('ONPAGE_IMAGES_MISSING_ALT', page.url, {
-            url: page.url,
-            targetUrl: img.resolvedSrc ?? img.src,
-            detectedValue: `<img src="${img.src.slice(0, 120)}"> missing alt attribute`,
-            expectedCondition: 'Provide descriptive alt text or alt="" for purely decorative images',
-            htmlElement: `<img src="${img.src.slice(0, 120)}">`,
-          }),
-        );
-      }
+    // 4. Images missing alt (do NOT penalize decorative alt=""; group per page to avoid inflated counts)
+    const missingAltImgs = ext.images.filter((img) => !img.hasAltAttr && !img.isDecorative);
+    if (missingAltImgs.length > 0) {
+      imagesMissingAltCount += missingAltImgs.length;
+      const firstImg = missingAltImgs[0]!;
+      findings.push(
+        makeOnPageFinding('ONPAGE_IMAGES_MISSING_ALT', page.url, {
+          url: page.url,
+          targetUrl: firstImg.resolvedSrc ?? firstImg.src,
+          uniqueSourcePagesCount: 1,
+          rawOccurrencesCount: missingAltImgs.length,
+          detectedValue:
+            missingAltImgs.length === 1
+              ? `<img src="${firstImg.src.slice(0, 120)}"> missing alt attribute`
+              : `${missingAltImgs.length} informative images missing alt attribute (sample: ${firstImg.src.slice(0, 90)})`,
+          expectedCondition: 'Provide descriptive alt text or alt="" for purely decorative images',
+          htmlElement: `<img src="${firstImg.src.slice(0, 120)}">`,
+        }),
+      );
     }
 
-    // 5. Generic internal link anchor text (ordinary internal HTTP links only)
-    for (const link of ext.links) {
-      if (link.linkType !== 'internal_http') continue;
-      const cleanAnchor = link.anchorText.toLowerCase();
-      if (GENERIC_ANCHORS.has(cleanAnchor)) {
-        findings.push(
-          makeOnPageFinding('ONPAGE_GENERIC_ANCHORS', page.url, {
-            url: page.url,
-            targetUrl: link.resolvedUrl ?? link.rawHref,
-            detectedValue: `Generic anchor "${link.anchorText}" -> ${link.resolvedUrl ?? link.rawHref}`,
-            expectedCondition: 'Use descriptive anchor text explaining the linked page',
-            htmlElement: `<a href="${link.rawHref}">${link.anchorText}</a>`,
-          }),
-        );
-      }
+    // 5. Generic internal link anchor text (evaluate accessibleName so aria-label/title/img[alt] aren't falsely flagged; group per page)
+    const genericLinks = ext.links.filter((link) => {
+      if (link.linkType !== 'internal_http') return false;
+      const effectiveName = (link.accessibleName || link.anchorText).replace(/\s+/g, ' ').trim().toLowerCase();
+      return effectiveName.length > 0 && GENERIC_ANCHORS.has(effectiveName);
+    });
+    if (genericLinks.length > 0) {
+      const firstLink = genericLinks[0]!;
+      findings.push(
+        makeOnPageFinding('ONPAGE_GENERIC_ANCHORS', page.url, {
+          url: page.url,
+          targetUrl: firstLink.resolvedUrl ?? firstLink.rawHref,
+          uniqueSourcePagesCount: 1,
+          rawOccurrencesCount: genericLinks.length,
+          detectedValue:
+            genericLinks.length === 1
+              ? `Generic anchor "${firstLink.accessibleName || firstLink.anchorText}" -> ${firstLink.resolvedUrl ?? firstLink.rawHref}`
+              : `${genericLinks.length} generic internal anchors (sample: "${firstLink.accessibleName || firstLink.anchorText}" -> ${firstLink.resolvedUrl ?? firstLink.rawHref})`,
+          expectedCondition: 'Use descriptive anchor text or aria-label explaining the linked destination',
+          htmlElement: `<a href="${firstLink.rawHref}">${firstLink.anchorText}</a>`,
+        }),
+      );
     }
 
     // 6. Readability + near-duplicate shingles
@@ -324,6 +355,7 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
       imagesMissingAltCount,
       nearDuplicatePairs,
       averageReadabilityScore,
+      pageTypeCounts,
     },
   };
 }
