@@ -28,6 +28,8 @@ import type {
   ScoreProjectionResult,
 } from '@seo-auditor/shared';
 import { API_BASE_URL, apiFetch } from '@/lib/api';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { Skeleton } from '@/components/ui/Skeleton';
 import { createEmptyTopology, mergeTelemetryEvent } from '@/lib/telemetry';
 import { useTheme } from '@/components/Providers';
 import { ScoreReveal } from '@/components/ScoreReveal';
@@ -348,9 +350,13 @@ export default function AuditDashboardPage() {
 
   if (!results) {
     return (
-      <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
-        <div className="seonexa-card rounded-2xl p-8 text-center text-sm" style={{ color: palette.cyan }}>
-          Connecting to SEONEXA Audit Session...
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 space-y-6">
+        <Skeleton className="h-14 w-full rounded-xl" />
+        <Skeleton className="h-64 w-full rounded-2xl" />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-28 w-full rounded-xl" />
+          ))}
         </div>
       </div>
     );
@@ -363,37 +369,22 @@ export default function AuditDashboardPage() {
 
   return (
     <div className="mx-auto max-w-7xl overflow-x-hidden px-4 py-6 sm:px-6 space-y-6">
-      {/* Top Breadcrumb & Action Bar (Panel 3 Header) */}
-      <div className="seonexa-card rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      {/* Sticky Enterprise Breadcrumb & Action Sub-Header */}
+      <div
+        className="seonexa-card sticky top-12 z-20 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4 backdrop-blur-md"
+        style={{ backgroundColor: 'var(--bg-surface-glass)' }}
+      >
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <Link href="/dashboard" className="inline-flex items-center gap-1.5 font-medium hover:opacity-80" style={{ color: 'var(--text-secondary)' }}>
-            <Home className="h-3.5 w-3.5" style={{ color: palette.cyan }} aria-hidden="true" />
+          <Link href="/dashboard" className="inline-flex items-center gap-1.5 font-medium transition hover:opacity-80" style={{ color: 'var(--text-secondary)' }}>
+            <Home className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} aria-hidden="true" />
             Dashboard
           </Link>
           <span style={{ color: 'var(--border-strong)' }}>/</span>
           <span className="font-mono truncate max-w-[260px]" style={{ color: 'var(--text-primary)' }}>
             {audit.targetUrl}
           </span>
-          <span
-            className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase border"
-            style={{
-              borderColor:
-                audit.status === 'completed'
-                  ? palette.green
-                  : audit.status === 'failed' || audit.status === 'cancelled'
-                    ? palette.red
-                    : palette.cyan,
-              color:
-                audit.status === 'completed'
-                  ? palette.green
-                  : audit.status === 'failed' || audit.status === 'cancelled'
-                    ? palette.red
-                    : palette.cyan,
-            }}
-          >
-            {audit.status}
-          </span>
-          <span className="hidden md:inline font-mono text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+          <StatusBadge status={audit.status} />
+          <span className="hidden md:inline font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
             · ID {audit.id.slice(0, 8)} · Rubric v{audit.rubricVersion}
           </span>
         </div>

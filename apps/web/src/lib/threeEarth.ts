@@ -123,7 +123,7 @@ export function buildDottedEarthBuffers(radius: number): {
   const coastCoords: number[] = [];
   const oceanCoords: number[] = [];
 
-  const latStep = 1.68;
+  const latStep = 1.5;
   for (let lat = -78; lat <= 78; lat += latStep) {
     const cosLat = Math.max(0.24, Math.cos((lat * Math.PI) / 180));
     const lonStep = latStep / cosLat;
@@ -168,7 +168,9 @@ export function buildDottedEarthBuffers(radius: number): {
 
 /**
  * Custom GLSL shader for holographic halftone dot-matrix particles:
- * Front hemisphere is crisp & luminous; back hemisphere peeks through translucently.
+ * - Front hemisphere is crisp & luminous; back hemisphere peeks through translucently
+ * - Camera focal-plane Depth-of-Field soft edge blur
+ * - Interactive surface pulse wave emanating from click/drag origin
  */
 export function createHologramDotsMaterial(
   colorHex: number,
@@ -176,37 +178,69 @@ export function createHologramDotsMaterial(
   frontOpacity: number,
   backOpacity: number,
   dpr = 1,
+  focalDistance = 4.85,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(colorHex) },
+      uPulseColor: { value: new THREE.Color(0xb8ffff) },
       uSize: { value: pointSizePx * dpr },
       uFrontOpacity: { value: frontOpacity },
       uBackOpacity: { value: backOpacity },
+      uFocalDist: { value: focalDistance },
+      uPulseOrigin: { value: new THREE.Vector3(0, 0, 1) },
+      uPulseTime: { value: -1.0 },
     },
     vertexShader: `
       uniform float uSize;
+      uniform float uFocalDist;
+      uniform vec3 uPulseOrigin;
+      uniform float uPulseTime;
       varying float vFront;
+      varying float vDepthBlur;
+      varying float vPulse;
       void main() {
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         vec3 viewNormal = normalize(normalMatrix * normalize(position));
-        // Positive z faces camera, negative faces away
         vFront = smoothstep(-0.22, 0.35, viewNormal.z);
-        gl_PointSize = uSize * (4.6 / max(1.5, -mvPosition.z));
+
+        // Depth-of-field blur factor relative to camera focal plane
+        float camDist = -mvPosition.z;
+        vDepthBlur = clamp(abs(camDist - uFocalDist) * 0.48, 0.0, 0.85);
+
+        // Surface pulse ring propagating over normalized sphere surface
+        vPulse = 0.0;
+        if (uPulseTime >= 0.0 && uPulseTime < 2.2) {
+          float arcDist = acos(clamp(dot(normalize(position), normalize(uPulseOrigin)), -1.0, 1.0));
+          float ringRadius = uPulseTime * 2.1;
+          float wave = exp(-pow((arcDist - ringRadius) * 4.5, 2.0));
+          float fade = 1.0 - smoothstep(1.2, 2.2, uPulseTime);
+          vPulse = wave * fade;
+        }
+
+        float sizeBoost = 1.0 + vPulse * 0.65 + vDepthBlur * 0.25;
+        gl_PointSize = uSize * sizeBoost * (4.6 / max(1.5, camDist));
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
     fragmentShader: `
       uniform vec3 uColor;
+      uniform vec3 uPulseColor;
       uniform float uFrontOpacity;
       uniform float uBackOpacity;
       varying float vFront;
+      varying float vDepthBlur;
+      varying float vPulse;
       void main() {
         float dist = length(gl_PointCoord - vec2(0.5));
         if (dist > 0.5) discard;
-        float disc = smoothstep(0.5, 0.22, dist);
-        float alpha = mix(uBackOpacity, uFrontOpacity, vFront) * disc;
-        gl_FragColor = vec4(uColor, alpha);
+        float innerEdge = mix(0.32, 0.08, vDepthBlur);
+        float disc = smoothstep(0.5, innerEdge, dist);
+        float dofAlpha = mix(1.0, 0.68, vDepthBlur);
+        float baseAlpha = mix(uBackOpacity, uFrontOpacity, vFront);
+        float alpha = clamp((baseAlpha + vPulse * 0.55) * disc * dofAlpha, 0.0, 1.0);
+        vec3 col = mix(uColor, uPulseColor, clamp(vPulse * 0.85, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
       }
     `,
     transparent: true,
@@ -243,10 +277,10 @@ export function createFresnelRimMesh(radius: number, colorHex: number, intensity
       void main() {
         float ndotv = clamp(dot(vNormal, vec3(0.0, 0.0, 1.0)), 0.0, 1.0);
         // Tight outer edge highlight only (center stays dark/transparent)
-        float fresnel = pow(1.0 - ndotv, 4.2);
+        float fresnel = pow(1.0 - ndotv, 4.8);
         // Stronger upper-left & top solar rim like the reference image
         float rimDirectional = 0.65 + 0.35 * clamp(vNormal.y * 0.7 - vNormal.x * 0.5 + 0.2, 0.0, 1.0);
-        float alpha = clamp(fresnel * rimDirectional * uIntensity, 0.0, 0.92);
+        float alpha = clamp(fresnel * rimDirectional * uIntensity, 0.0, 0.85);
         gl_FragColor = vec4(uColor, alpha);
       }
     `,
@@ -274,7 +308,7 @@ export function buildGeodesicConstellation(
 } {
   const group = new THREE.Group();
   const vertices: THREE.Vector3[] = [];
-  const count = 44;
+  const count = 30;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
   for (let i = 0; i < count; i++) {
@@ -283,8 +317,8 @@ export function buildGeodesicConstellation(
     const theta = goldenAngle * i;
     const x = Math.cos(theta) * rSlice;
     const z = Math.sin(theta) * rSlice;
-    // Varying altitudes 1.13x .. 1.32x sphere radius so vertices float cleanly outside the limb
-    const alt = innerRadius * (1.13 + ((i * 37) % 100) / 520);
+    // Varying altitudes 1.12x .. 1.28x sphere radius so vertices float cleanly outside the limb
+    const alt = innerRadius * (1.12 + ((i * 37) % 100) / 600);
     vertices.push(new THREE.Vector3(x * alt, y * alt, z * alt));
   }
 
@@ -314,26 +348,26 @@ export function buildGeodesicConstellation(
   const lineMat = new THREE.LineBasicMaterial({
     color: lineColor,
     transparent: true,
-    opacity: darkMode ? 0.22 : 0.28,
+    opacity: darkMode ? 0.18 : 0.24,
   });
   group.add(new THREE.LineSegments(lineGeo, lineMat));
 
-  // Small crisp star-pinpoint vertex nodes (no chunky oversized balls)
-  const nodeGeo = new THREE.SphereGeometry(0.015, 8, 8);
-  const nodeMat = new THREE.MeshBasicMaterial({ color: nodeColor, transparent: true, opacity: 0.9 });
+  // Small crisp star-pinpoint vertex nodes (refined & delicate)
+  const nodeGeo = new THREE.SphereGeometry(0.0095, 8, 8);
+  const nodeMat = new THREE.MeshBasicMaterial({ color: nodeColor, transparent: true, opacity: 0.92 });
   vertices.forEach((v, i) => {
     const m = new THREE.Mesh(nodeGeo, nodeMat);
     m.position.copy(v);
-    m.scale.setScalar(i % 4 === 0 ? 1.35 : 0.78);
+    m.scale.setScalar(i % 4 === 0 ? 1.25 : 0.72);
     group.add(m);
   });
 
   // Tiny fast data packets travelling along the external constellation cage
   const packets: Array<{ mesh: THREE.Mesh; segIdx: number; speed: number; offset: number }> = [];
-  const pktGeo = new THREE.SphereGeometry(0.012, 8, 8);
+  const pktGeo = new THREE.SphereGeometry(0.008, 8, 8);
   const pktMat = new THREE.MeshBasicMaterial({ color: darkMode ? 0xe6fcff : 0x168bff });
-  for (let i = 0; i < Math.min(16, edgeSegments.length); i++) {
-    const segIdx = Math.floor((i * edgeSegments.length) / 16);
+  for (let i = 0; i < Math.min(10, edgeSegments.length); i++) {
+    const segIdx = Math.floor((i * edgeSegments.length) / 10);
     const mesh = new THREE.Mesh(pktGeo, pktMat);
     group.add(mesh);
     packets.push({
@@ -345,4 +379,94 @@ export function buildGeodesicConstellation(
   }
 
   return { group, edgeSegments, packets };
+}
+
+/**
+ * 4 animated glowing satellite / data-arc splines orbiting around the globe
+ * with bright luminous signal nodes traveling smoothly along each arc.
+ */
+export function buildOrbitingDataArcs(
+  sphereRadius: number,
+  arcColor: number,
+  nodeColor: number,
+  darkMode: boolean,
+): {
+  group: THREE.Group;
+  orbiters: Array<{ curve: THREE.CatmullRomCurve3; mesh: THREE.Mesh; speed: number; offset: number }>;
+} {
+  const group = new THREE.Group();
+  const orbiters: Array<{ curve: THREE.CatmullRomCurve3; mesh: THREE.Mesh; speed: number; offset: number }> = [];
+
+  const arcDefs: Array<{ radiusScale: number; tiltX: number; tiltZ: number; speed: number; offset: number }> = [
+    { radiusScale: 1.16, tiltX: 0.48, tiltZ: 0.25, speed: 0.14, offset: 0.0 },
+    { radiusScale: 1.21, tiltX: -0.62, tiltZ: 0.78, speed: 0.11, offset: 0.35 },
+    { radiusScale: 1.13, tiltX: 0.92, tiltZ: -0.42, speed: 0.16, offset: 0.68 },
+    { radiusScale: 1.24, tiltX: -0.25, tiltZ: -0.88, speed: 0.09, offset: 0.52 },
+  ];
+
+  const satGeo = new THREE.SphereGeometry(0.014, 10, 10);
+  const satMat = new THREE.MeshBasicMaterial({ color: nodeColor });
+
+  for (const def of arcDefs) {
+    const r = sphereRadius * def.radiusScale;
+    const pts: THREE.Vector3[] = [];
+    const segs = 64;
+    const euler = new THREE.Euler(def.tiltX, 0, def.tiltZ);
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const v = new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r).applyEuler(euler);
+      pts.push(v);
+    }
+    const curve = new THREE.CatmullRomCurve3(pts, true);
+    const lineGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(96));
+    const lineMat = new THREE.LineBasicMaterial({
+      color: arcColor,
+      transparent: true,
+      opacity: darkMode ? 0.2 : 0.2,
+    });
+    group.add(new THREE.Line(lineGeo, lineMat));
+
+    const mesh = new THREE.Mesh(satGeo, satMat);
+    group.add(mesh);
+    orbiters.push({ curve, mesh, speed: def.speed, offset: def.offset });
+  }
+
+  return { group, orbiters };
+}
+
+/**
+ * Floating 3D micro-particle starfield & wandering ambient cyan dust particles.
+ */
+export function buildAmbientStarfield(
+  innerRadius: number,
+  colorHex: number,
+  darkMode: boolean,
+  dpr = 1,
+): {
+  points: THREE.Points;
+  basePositions: Float32Array;
+  material: THREE.PointsMaterial;
+} {
+  const count = 180;
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const theta = ((i * 137.508) % 360) * (Math.PI / 180);
+    const phi = Math.acos(1 - 2 * ((i + 0.5) / count));
+    const r = innerRadius * (1.35 + ((i * 53) % 100) / 70);
+    positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    positions[i * 3 + 1] = r * Math.cos(phi);
+    positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+  }
+  const basePositions = new Float32Array(positions);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const material = new THREE.PointsMaterial({
+    color: colorHex,
+    size: 0.015 * Math.min(dpr, 1.5),
+    transparent: true,
+    opacity: darkMode ? 0.38 : 0.24,
+    depthWrite: false,
+  });
+  const points = new THREE.Points(geo, material);
+  return { points, basePositions, material };
 }

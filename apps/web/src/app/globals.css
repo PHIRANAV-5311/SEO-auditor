@@ -2,45 +2,106 @@
 
 :root,
 html.dark {
+  /* Neutrals */
+  --bg-canvas: #070B14;
+  --bg-subtle: #0A101D;
   --bg-primary: #070B14;
   --bg-secondary: #0A101D;
   --bg-surface: #0E1626;
   --bg-elevated: #131D31;
+  --bg-hover: rgba(148, 163, 184, 0.08);
   --bg-surface-glass: rgba(14, 22, 38, 0.90);
+  --border-default: rgba(148, 163, 184, 0.16);
   --border-subtle: rgba(148, 163, 184, 0.15);
   --border-strong: rgba(56, 189, 248, 0.38);
+
+  /* Typography */
   --text-primary: #F8FAFC;
   --text-secondary: #94A3B8;
+  --text-muted: #64748B;
+  --font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Single Primary Accent + Legacy Aliases */
+  --accent-primary: #38BDF8;
+  --accent-primary-hover: #0EA5E9;
+  --accent-primary-soft: rgba(56, 189, 248, 0.12);
+  --accent-primary-fg: #082F49;
   --accent-cyan: #38BDF8;
   --accent-blue: #3B82F6;
   --accent-violet: #8B5CF6;
   --accent-green: #10B981;
   --accent-orange: #F59E0B;
   --accent-red: #EF4444;
+
+  /* Semantic Status & Badges */
+  --status-success-fg: #34D399;
+  --status-success-bg: rgba(16, 185, 129, 0.12);
+  --status-success-border: rgba(16, 185, 129, 0.28);
+  --status-warning-fg: #FBBF24;
+  --status-warning-bg: rgba(245, 158, 11, 0.12);
+  --status-warning-border: rgba(245, 158, 11, 0.28);
+  --status-danger-fg: #F87171;
+  --status-danger-bg: rgba(239, 68, 68, 0.12);
+  --status-danger-border: rgba(239, 68, 68, 0.28);
+  --status-info-fg: #38BDF8;
+  --status-info-bg: rgba(56, 189, 248, 0.12);
+  --status-info-border: rgba(56, 189, 248, 0.28);
+
+  /* Spacing, Radii & Elevation */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --gauge-track: rgba(148, 163, 184, 0.16);
-  --grid-line: rgba(148, 163, 184, 0.045);
+  --grid-line: rgba(148, 163, 184, 0.014);
   --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-popover: 0 12px 32px -8px rgba(0, 0, 0, 0.65);
+  --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent-primary);
 }
 
 html.light {
+  --bg-canvas: #F8FAFC;
+  --bg-subtle: #F1F5F9;
   --bg-primary: #F8FAFC;
   --bg-secondary: #F1F5F9;
   --bg-surface: #FFFFFF;
   --bg-elevated: #F8FAFC;
+  --bg-hover: rgba(15, 23, 42, 0.04);
   --bg-surface-glass: rgba(255, 255, 255, 0.95);
+  --border-default: rgba(15, 23, 42, 0.10);
   --border-subtle: rgba(15, 23, 42, 0.10);
   --border-strong: rgba(2, 132, 199, 0.34);
   --text-primary: #0F172A;
   --text-secondary: #475569;
+  --text-muted: #64748B;
+  --accent-primary: #0284C7;
+  --accent-primary-hover: #0369A1;
+  --accent-primary-soft: rgba(2, 132, 199, 0.10);
+  --accent-primary-fg: #FFFFFF;
   --accent-cyan: #0284C7;
   --accent-blue: #2563EB;
   --accent-violet: #7C3AED;
   --accent-green: #059669;
   --accent-orange: #D97706;
   --accent-red: #DC2626;
+  --status-success-fg: #047857;
+  --status-success-bg: #ECFDF5;
+  --status-success-border: #A7F3D0;
+  --status-warning-fg: #B45309;
+  --status-warning-bg: #FFFBEB;
+  --status-warning-border: #FDE68A;
+  --status-danger-fg: #B91C1C;
+  --status-danger-bg: #FEF2F2;
+  --status-danger-border: #FECACA;
+  --status-info-fg: #0369A1;
+  --status-info-bg: #F0F9FF;
+  --status-info-border: #BAE6FD;
   --gauge-track: rgba(15, 23, 42, 0.09);
-  --grid-line: rgba(15, 23, 42, 0.035);
+  --grid-line: rgba(15, 23, 42, 0.02);
   --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px -8px rgba(15, 23, 42, 0.08);
+  --shadow-popover: 0 12px 28px -8px rgba(15, 23, 42, 0.14);
 }
 
 html,
@@ -129,19 +190,15 @@ html.light .seonexa-subcard {
 .seonexa-grid-bg {
   background-color: var(--bg-primary);
   background-image:
-    radial-gradient(ellipse 85% 48% at 50% -5%, rgba(0, 217, 255, 0.085), transparent 62%),
-    radial-gradient(ellipse 52% 38% at 88% 12%, rgba(134, 87, 255, 0.065), transparent 60%),
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+    radial-gradient(ellipse 85% 48% at 50% -5%, rgba(0, 217, 255, 0.045), transparent 62%),
+    radial-gradient(ellipse 52% 38% at 88% 12%, rgba(134, 87, 255, 0.03), transparent 60%);
+  background-size: 100% 100%, 100% 100%;
 }
 
 html.light .seonexa-grid-bg {
   background-image:
     radial-gradient(ellipse 85% 48% at 50% -5%, rgba(0, 127, 158, 0.065), transparent 62%),
-    radial-gradient(ellipse 52% 38% at 88% 12%, rgba(109, 61, 242, 0.045), transparent 60%),
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+    radial-gradient(ellipse 52% 38% at 88% 12%, rgba(109, 61, 242, 0.045), transparent 60%);
 }
 
 :focus-visible {

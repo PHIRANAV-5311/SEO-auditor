@@ -352,7 +352,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={handleLogout}
               title="Sign out"
               aria-label="Sign out"
-              className="rounded-lg p-1.5 hover:bg-white/10"
+              className="rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
               style={{ color: 'var(--text-secondary)' }}
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />

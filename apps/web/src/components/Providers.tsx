@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
+import { ToastProvider } from '@/components/ui/ToastProvider';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -118,7 +119,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <ThemeContext.Provider value={value}>
-      <MotionConfig reducedMotion="user">{children}</MotionConfig>
+      <MotionConfig reducedMotion="user">
+        <ToastProvider>{children}</ToastProvider>
+      </MotionConfig>
     </ThemeContext.Provider>
   );
 }
