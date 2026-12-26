@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -141,7 +141,7 @@ export default function AdminControlPage() {
           <div className="flex items-center gap-2">
             <StatusBadge status="R&D Master Control" tone="info" showIcon={false} />
             <h1 className="font-display text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-              SEONEXA Admin Console
+              CERBOVANT Admin Console
             </h1>
           </div>
           <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>

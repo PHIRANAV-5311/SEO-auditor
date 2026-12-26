@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+﻿import { randomUUID } from 'node:crypto';
 import {
   classifyResourceType,
   SCORING_RULES,
@@ -69,7 +69,7 @@ function makeFinding(
     provenance: 'directly_observed',
     confidenceExplanation: 'Directly measured from HTTP response, headers, or parsed HTML/DOM.',
     detectionMethod: 'Deterministic HTTP/DOM inspection',
-    source: 'SEONEXA Technical Analyzer',
+    source: 'CERBOVANT Technical Analyzer',
     isHeuristic: rule.isHeuristic,
     affectedUrl,
     evidence,
@@ -347,6 +347,17 @@ export function analyzeTechnicalSeo(input: TechnicalAnalysisInput): {
       }
 
       if (!can.resolvedUrl) continue;
+      if (page.url.startsWith('https://') && (/^http:\/\//i.test(can.rawHref) || can.resolvedUrl.startsWith('http://'))) {
+        findings.push(
+          makeFinding('TECH_CANONICAL_CONFLICT', page.url, {
+            url: page.url,
+            targetUrl: can.rawHref,
+            detectedValue: `HTTPS page declares insecure HTTP canonical "${can.rawHref}"`,
+            expectedCondition: 'HTTPS pages must declare HTTPS canonical URLs',
+            htmlElement: `<link rel="canonical" href="${can.rawHref}">`,
+          }),
+        );
+      }
       const canonicalTarget = pageByUrl.get(can.resolvedUrl);
       if (!canonicalTarget) {
         if (can.resolvedUrl !== page.finalUrl && can.resolvedUrl !== page.url) {
@@ -437,6 +448,88 @@ export function analyzeTechnicalSeo(input: TechnicalAnalysisInput): {
           htmlElement: `<link rel="canonical" href="${page.renderedExtracted.canonicalUrl}">`,
         }),
       );
+    }
+
+    // 4b. Mixed content on HTTPS pages
+    if (page.url.startsWith('https://') && extracted.mixedContentUrls && extracted.mixedContentUrls.length > 0) {
+      findings.push(
+        makeFinding('TECH_MIXED_CONTENT', page.url, {
+          url: page.url,
+          targetUrl: extracted.mixedContentUrls[0],
+          rawOccurrencesCount: extracted.mixedContentUrls.length,
+          uniqueSourcePagesCount: 1,
+          detectedValue: `${extracted.mixedContentUrls.length} insecure http:// subresource(s) on HTTPS page (sample: ${extracted.mixedContentUrls[0]})`,
+          expectedCondition: 'All subresources on HTTPS pages must use HTTPS',
+        }),
+      );
+    }
+
+    // 4c. Indexable HTML technical metadata: lang, viewport, crawl depth, and social tags
+    const pageClassification = classifyPageType(page.url, extracted);
+    if (!noindex && !pageClassification.isUtilityPage) {
+      const missingAttrs: string[] = [];
+      if (!extracted.lang) missingAttrs.push('<html lang>');
+      if (extracted.viewport === null || extracted.viewport === undefined) missingAttrs.push('<meta name="viewport">');
+      if (missingAttrs.length > 0) {
+        findings.push(
+          makeFinding('TECH_MISSING_LANG_OR_VIEWPORT', page.url, {
+            url: page.url,
+            detectedValue: `Missing ${missingAttrs.join(' and ')}`,
+            expectedCondition: 'Indexable HTML pages should declare <html lang> and <meta name="viewport">',
+          }),
+        );
+      }
+
+      if (page.depth >= 4) {
+        findings.push(
+          makeFinding('TECH_DEEP_CRAWL_DEPTH', page.url, {
+            url: page.url,
+            detectedValue: `Crawl depth ${page.depth} (> 3 clicks from homepage)`,
+            expectedCondition: 'Keep key indexable pages within crawl depth <= 3',
+          }),
+        );
+      }
+
+      const hasOg = Boolean(extracted.openGraph['og:title'] && extracted.openGraph['og:description']);
+      const hasTw = Boolean(extracted.twitterCard['twitter:card']);
+      if (!hasOg || !hasTw) {
+        const missingSocial = [
+          !hasOg ? 'Open Graph (og:title, og:description)' : null,
+          !hasTw ? 'Twitter Card (twitter:card)' : null,
+        ]
+          .filter(Boolean)
+          .join(' & ');
+        findings.push(
+          makeFinding('TECH_MISSING_SOCIAL_META', page.url, {
+            url: page.url,
+            detectedValue: `Missing ${missingSocial}`,
+            expectedCondition: 'Content pages should declare Open Graph and Twitter Card tags',
+          }),
+        );
+      }
+
+      // Validate hreflang alternates (must use valid BCP-47/x-default tag and absolute http(s) URL)
+      for (const hl of extracted.hreflangLinks) {
+        const validCode = /^(x-default|[a-z]{2,3}(-[a-z0-9]{2,8})*)$/i.test(hl.hreflang);
+        const validAbsUrl = /^https?:\/\//i.test(hl.href);
+        if (!validCode || !validAbsUrl) {
+          findings.push(
+            makeFinding(
+              'TECH_CANONICAL_UNVERIFIED',
+              page.url,
+              {
+                url: page.url,
+                targetUrl: hl.href,
+                detectedValue: `Invalid hreflang="${hl.hreflang}" href="${hl.href}"`,
+                expectedCondition: 'Hreflang tags require valid language/region codes (or x-default) and absolute http(s) URLs',
+                htmlElement: `<link rel="alternate" hreflang="${hl.hreflang}" href="${hl.href}">`,
+              },
+              { confidence: 'HIGH' },
+            ),
+          );
+          break;
+        }
+      }
     }
 
     // 5. Internal link verification + Cloudflare email obfuscation recognition + grouping
@@ -685,6 +778,18 @@ export function analyzeTechnicalSeo(input: TechnicalAnalysisInput): {
     if ((inboundCounts.get(sUrl) ?? 0) === 0 && sUrl !== `${input.seedOrigin}/` && sUrl !== input.seedOrigin) {
       unlinkedSitemapUrls.push(sUrl);
     }
+  }
+  if (unlinkedSitemapUrls.length > 0 && input.pages.length >= 3) {
+    findings.push(
+      makeFinding('TECH_ORPHAN_SITEMAP_PAGES', input.seedOrigin, {
+        url: `${input.seedOrigin}/sitemap.xml`,
+        sourcePagesSample: unlinkedSitemapUrls.slice(0, 10),
+        uniqueSourcePagesCount: unlinkedSitemapUrls.length,
+        rawOccurrencesCount: unlinkedSitemapUrls.length,
+        detectedValue: `${unlinkedSitemapUrls.length} sitemap URL(s) have 0 inbound internal links (sample: ${unlinkedSitemapUrls.slice(0, 3).join(', ')})`,
+        expectedCondition: 'Important sitemap pages should receive at least one internal link',
+      }),
+    );
   }
 
   return {

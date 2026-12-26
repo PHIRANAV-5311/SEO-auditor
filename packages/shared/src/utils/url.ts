@@ -1,4 +1,4 @@
-import type { ResourceType, TelemetryNodePageType } from '../types/audit.js';
+﻿import type { ResourceType, TelemetryNodePageType } from '../types/audit.js';
 
 export interface NormalizedUrlResult {
   originalUrl: string;
@@ -240,7 +240,7 @@ export function getCrawlerIdentity(env: Record<string, string | undefined> = pro
 } {
   const baseUrl = (env.APP_BASE_URL ?? env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/$/, '');
   const contactUrl = env.CRAWLER_CONTACT_URL?.trim() || `${baseUrl}/crawler`;
-  const userAgent = env.CRAWLER_USER_AGENT?.trim() || `SEONEXABot/1.0 (+${contactUrl})`;
+  const userAgent = env.CRAWLER_USER_AGENT?.trim() || `CERBOVANTBot/1.0 (+${contactUrl})`;
   return { userAgent, contactUrl };
 }
 

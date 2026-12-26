@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useMemo, useState } from 'react';
 import {
@@ -85,7 +85,7 @@ export function CrawlerNetwork({
   const pageTypeLabel = (t: TelemetryNodePageType): string => {
     switch (t) {
       case 'homepage':
-        return 'SEONEXA ROOT';
+        return 'CERBOVANT ROOT';
       case 'blog':
         return 'Blog / Article';
       case 'category':
@@ -162,7 +162,7 @@ export function CrawlerNetwork({
       }
     }
 
-    // Golden-angle multi-shell starburst distribution outside SEONEXA ROOT carapace
+    // Golden-angle multi-shell starburst distribution outside CERBOVANT ROOT carapace
     const goldenAngle = 2.399963229728653;
     nonHome.forEach((node, idx) => {
       const nCount = Math.max(1, nonHome.length);
@@ -238,14 +238,14 @@ export function CrawlerNetwork({
   const spiderJointFill = darkMode ? '#071326' : '#1E3352';
 
   return (
-    <section aria-label="SEONEXA ROOT Crawler Network" className="seonexa-card rounded-2xl p-4 sm:p-5 space-y-3">
+    <section aria-label="CERBOVANT ROOT Crawler Network" className="seonexa-card rounded-2xl p-4 sm:p-5 space-y-3">
       {!compactView && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <Network className="h-4 w-4" style={{ color: palette.blue }} aria-hidden="true" />
               <h3 className="font-display text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
-                Crawler Network — SEONEXA ROOT
+                Crawler Network — CERBOVANT ROOT
               </h3>
               {layout.clustered && (
                 <span className="rounded-full border px-2 py-0.5 text-[10px] font-mono" style={{ borderColor: palette.orange, color: palette.orange }}>
@@ -347,7 +347,7 @@ export function CrawlerNetwork({
             onPointerUp={() => setPanDrag((d) => ({ ...d, active: false }))}
             onPointerLeave={() => setPanDrag((d) => ({ ...d, active: false }))}
             role="img"
-            aria-label="SEONEXA ROOT robotic spider topology graph"
+            aria-label="CERBOVANT ROOT robotic spider topology graph"
           >
             <defs>
               <radialGradient id="snxSpiderGlow" cx="50%" cy="46%" r="48%">
@@ -444,7 +444,7 @@ export function CrawlerNetwork({
                 );
               })}
 
-              {/* Signature 8-Legged Robotic Spider: SEONEXA ROOT */}
+              {/* Signature 8-Legged Robotic Spider: CERBOVANT ROOT */}
               <g
                 className="cursor-pointer"
                 onClick={(e) => {
@@ -502,7 +502,7 @@ export function CrawlerNetwork({
                 <g transform={`translate(${CX - 56}, ${CY + 30})`}>
                   <rect width={112} height={22} rx={11} fill="url(#snxCardFill)" stroke={palette.cyan} strokeWidth={1.2} />
                   <text x={56} y={14.5} textAnchor="middle" fontSize={9.5} fontWeight="700" fontFamily="monospace" fill="#F4F8FF">
-                    SEONEXA ROOT
+                    CERBOVANT ROOT
                   </text>
                 </g>
               </g>

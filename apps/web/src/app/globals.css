@@ -2,118 +2,119 @@
 
 :root,
 html.dark {
-  /* Neutrals */
-  --bg-canvas: #070B14;
-  --bg-subtle: #0A101D;
-  --bg-primary: #070B14;
-  --bg-secondary: #0A101D;
-  --bg-surface: #0E1626;
-  --bg-elevated: #131D31;
-  --bg-hover: rgba(148, 163, 184, 0.08);
-  --bg-surface-glass: rgba(14, 22, 38, 0.90);
-  --border-default: rgba(148, 163, 184, 0.16);
-  --border-subtle: rgba(148, 163, 184, 0.15);
-  --border-strong: rgba(56, 189, 248, 0.38);
+  /* CERBOVANT Brand Tokens: Logo Navy, Obsidian Navy, Guardian Blue & Silver Mist */
+  --bg-canvas: #01122D;
+  --bg-subtle: #0A1E38;
+  --bg-primary: #01122D;
+  --bg-secondary: #0A1E38;
+  --bg-surface: #1A3344;
+  --bg-elevated: #224054;
+  --bg-hover: rgba(205, 205, 204, 0.10);
+  --bg-surface-glass: rgba(26, 51, 68, 0.92);
+  --border-default: rgba(205, 205, 204, 0.24);
+  --border-subtle: rgba(205, 205, 204, 0.18);
+  --border-strong: rgba(42, 157, 237, 0.55);
 
   /* Typography */
-  --text-primary: #F8FAFC;
-  --text-secondary: #94A3B8;
-  --text-muted: #64748B;
-  --font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-display: 'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif;
+  --text-primary: #F5F7FA;
+  --text-secondary: #CDCDCC;
+  --text-muted: #9BAAB8;
+  --font-sans: 'Outfit Variable', 'Outfit', 'Inter Variable', system-ui, sans-serif;
+  --font-display: 'Outfit Variable', 'Outfit', 'Space Grotesk Variable', system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Single Primary Accent + Legacy Aliases */
-  --accent-primary: #38BDF8;
-  --accent-primary-hover: #0EA5E9;
-  --accent-primary-soft: rgba(56, 189, 248, 0.12);
-  --accent-primary-fg: #082F49;
-  --accent-cyan: #38BDF8;
-  --accent-blue: #3B82F6;
-  --accent-violet: #8B5CF6;
-  --accent-green: #10B981;
-  --accent-orange: #F59E0B;
-  --accent-red: #EF4444;
+  /* Guardian Blue Primary Accent (navy text #01122D on #2A9DED buttons for WCAG AA) */
+  --accent-primary: #2A9DED;
+  --accent-primary-hover: #47AEF3;
+  --accent-primary-soft: rgba(42, 157, 237, 0.16);
+  --accent-primary-fg: #01122D;
+  --accent-cyan: #2A9DED;
+  --accent-blue: #2A9DED;
+  --accent-violet: #A78BFA;
+  --accent-green: #34D399;
+  --accent-orange: #FBBF24;
+  --accent-red: #F87171;
 
   /* Semantic Status & Badges */
   --status-success-fg: #34D399;
-  --status-success-bg: rgba(16, 185, 129, 0.12);
-  --status-success-border: rgba(16, 185, 129, 0.28);
+  --status-success-bg: rgba(16, 185, 129, 0.14);
+  --status-success-border: rgba(52, 211, 153, 0.35);
   --status-warning-fg: #FBBF24;
-  --status-warning-bg: rgba(245, 158, 11, 0.12);
-  --status-warning-border: rgba(245, 158, 11, 0.28);
-  --status-danger-fg: #F87171;
-  --status-danger-bg: rgba(239, 68, 68, 0.12);
-  --status-danger-border: rgba(239, 68, 68, 0.28);
-  --status-info-fg: #38BDF8;
-  --status-info-bg: rgba(56, 189, 248, 0.12);
-  --status-info-border: rgba(56, 189, 248, 0.28);
+  --status-warning-bg: rgba(245, 158, 11, 0.14);
+  --status-warning-border: rgba(251, 191, 36, 0.35);
+  --status-danger-fg: #FCA5A5;
+  --status-danger-bg: rgba(239, 68, 68, 0.16);
+  --status-danger-border: rgba(248, 113, 113, 0.38);
+  --status-info-fg: #60B8F5;
+  --status-info-bg: rgba(42, 157, 237, 0.15);
+  --status-info-border: rgba(42, 157, 237, 0.38);
 
   /* Spacing, Radii & Elevation */
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
-  --gauge-track: rgba(148, 163, 184, 0.16);
-  --grid-line: rgba(148, 163, 184, 0.014);
-  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --shadow-popover: 0 12px 32px -8px rgba(0, 0, 0, 0.65);
+  --gauge-track: rgba(205, 205, 204, 0.20);
+  --grid-line: rgba(205, 205, 204, 0.02);
+  --card-shadow: 0 1px 2px rgba(1, 18, 45, 0.45), 0 8px 24px -12px rgba(1, 18, 45, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-popover: 0 12px 32px -8px rgba(1, 18, 45, 0.75);
   --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent-primary);
 }
 
 html.light {
-  --bg-canvas: #F8FAFC;
-  --bg-subtle: #F1F5F9;
-  --bg-primary: #F8FAFC;
-  --bg-secondary: #F1F5F9;
+  --bg-canvas: #F4F6F8;
+  --bg-subtle: #EAEEF2;
+  --bg-primary: #F4F6F8;
+  --bg-secondary: #EAEEF2;
   --bg-surface: #FFFFFF;
-  --bg-elevated: #F8FAFC;
-  --bg-hover: rgba(15, 23, 42, 0.04);
+  --bg-elevated: #F4F6F8;
+  --bg-hover: rgba(1, 18, 45, 0.05);
   --bg-surface-glass: rgba(255, 255, 255, 0.95);
-  --border-default: rgba(15, 23, 42, 0.10);
-  --border-subtle: rgba(15, 23, 42, 0.10);
-  --border-strong: rgba(2, 132, 199, 0.34);
-  --text-primary: #0F172A;
-  --text-secondary: #475569;
-  --text-muted: #64748B;
-  --accent-primary: #0284C7;
-  --accent-primary-hover: #0369A1;
-  --accent-primary-soft: rgba(2, 132, 199, 0.10);
-  --accent-primary-fg: #FFFFFF;
-  --accent-cyan: #0284C7;
-  --accent-blue: #2563EB;
-  --accent-violet: #7C3AED;
-  --accent-green: #059669;
-  --accent-orange: #D97706;
-  --accent-red: #DC2626;
-  --status-success-fg: #047857;
+  --border-default: #CDCDCC;
+  --border-subtle: rgba(205, 205, 204, 0.85);
+  --border-strong: rgba(42, 157, 237, 0.55);
+  --text-primary: #01122D;
+  --text-secondary: #1A3344;
+  --text-muted: #4A6072;
+  --accent-primary: #2A9DED;
+  --accent-primary-hover: #1D8CD9;
+  --accent-primary-soft: rgba(42, 157, 237, 0.12);
+  --accent-primary-fg: #01122D;
+  /* WCAG AA link/text accent on light surfaces */
+  --accent-cyan: #0B6CB8;
+  --accent-blue: #0B6CB8;
+  --accent-violet: #6D28D9;
+  --accent-green: #047857;
+  --accent-orange: #B45309;
+  --accent-red: #B91C1C;
+  --status-success-fg: #065F46;
   --status-success-bg: #ECFDF5;
-  --status-success-border: #A7F3D0;
-  --status-warning-fg: #B45309;
+  --status-success-border: #6EE7B7;
+  --status-warning-fg: #92400E;
   --status-warning-bg: #FFFBEB;
-  --status-warning-border: #FDE68A;
-  --status-danger-fg: #B91C1C;
+  --status-warning-border: #FCD34D;
+  --status-danger-fg: #991B1B;
   --status-danger-bg: #FEF2F2;
-  --status-danger-border: #FECACA;
-  --status-info-fg: #0369A1;
-  --status-info-bg: #F0F9FF;
-  --status-info-border: #BAE6FD;
-  --gauge-track: rgba(15, 23, 42, 0.09);
-  --grid-line: rgba(15, 23, 42, 0.02);
-  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px -8px rgba(15, 23, 42, 0.08);
-  --shadow-popover: 0 12px 28px -8px rgba(15, 23, 42, 0.14);
+  --status-danger-border: #FCA5A5;
+  --status-info-fg: #0B6CB8;
+  --status-info-bg: #EFF6FF;
+  --status-info-border: #93C5FD;
+  --gauge-track: rgba(26, 51, 68, 0.12);
+  --grid-line: rgba(26, 51, 68, 0.02);
+  --card-shadow: 0 1px 2px rgba(1, 18, 45, 0.06), 0 6px 18px -8px rgba(1, 18, 45, 0.09);
+  --shadow-popover: 0 12px 28px -8px rgba(1, 18, 45, 0.16);
 }
 
 html,
 body {
   background-color: var(--bg-primary);
   color: var(--text-primary);
-  font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-sans);
   transition: background-color 200ms ease, color 200ms ease;
 }
 
 .font-display {
-  font-family: 'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif;
+  font-family: var(--font-display);
 }
 
 .tabular-nums {
@@ -157,15 +158,16 @@ html.light .seonexa-subcard {
 }
 
 .seonexa-cta-gradient {
-  background: linear-gradient(135deg, #0284C7 0%, #2563EB 100%);
-  color: #FFFFFF;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 4px 12px -4px rgba(2, 132, 199, 0.45);
-  transition: filter 160ms ease, transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms ease;
+  background-color: #2A9DED;
+  color: #01122D;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(1, 18, 45, 0.25), 0 4px 12px -4px rgba(42, 157, 237, 0.40);
+  transition: background-color 160ms ease, transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms ease;
 }
 
 .seonexa-cta-gradient:hover {
-  filter: brightness(1.08);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25), 0 6px 18px -4px rgba(2, 132, 199, 0.55);
+  background-color: #47AEF3;
+  box-shadow: 0 2px 4px rgba(1, 18, 45, 0.30), 0 6px 18px -4px rgba(42, 157, 237, 0.50);
 }
 
 .seonexa-cta-gradient:active {

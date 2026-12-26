@@ -3,6 +3,91 @@ import * as THREE from 'three';
 function createLetterShape(ch: string): THREE.Shape {
   const s = new THREE.Shape();
   switch (ch) {
+    case 'C': {
+      s.moveTo(0.64, 0.84);
+      s.lineTo(0.16, 0.84);
+      s.lineTo(0.16, 0.16);
+      s.lineTo(0.64, 0.16);
+      s.lineTo(0.64, 0.0);
+      s.lineTo(0.14, 0.0);
+      s.quadraticCurveTo(0.0, 0.0, 0.0, 0.14);
+      s.lineTo(0.0, 0.86);
+      s.quadraticCurveTo(0.0, 1.0, 0.14, 1.0);
+      s.lineTo(0.64, 1.0);
+      s.closePath();
+      break;
+    }
+    case 'R': {
+      s.moveTo(0.0, 0.0);
+      s.lineTo(0.16, 0.0);
+      s.lineTo(0.16, 0.42);
+      s.lineTo(0.36, 0.42);
+      s.lineTo(0.52, 0.0);
+      s.lineTo(0.68, 0.0);
+      s.lineTo(0.50, 0.45);
+      s.quadraticCurveTo(0.66, 0.50, 0.66, 0.72);
+      s.lineTo(0.66, 0.86);
+      s.quadraticCurveTo(0.66, 1.0, 0.52, 1.0);
+      s.lineTo(0.0, 1.0);
+      s.closePath();
+      const hole = new THREE.Path();
+      hole.moveTo(0.16, 0.56);
+      hole.lineTo(0.16, 0.84);
+      hole.lineTo(0.50, 0.84);
+      hole.lineTo(0.50, 0.56);
+      hole.closePath();
+      s.holes.push(hole);
+      break;
+    }
+    case 'B': {
+      s.moveTo(0.0, 0.0);
+      s.lineTo(0.52, 0.0);
+      s.quadraticCurveTo(0.68, 0.0, 0.68, 0.16);
+      s.lineTo(0.68, 0.36);
+      s.quadraticCurveTo(0.68, 0.48, 0.56, 0.50);
+      s.quadraticCurveTo(0.66, 0.54, 0.66, 0.66);
+      s.lineTo(0.66, 0.86);
+      s.quadraticCurveTo(0.66, 1.0, 0.52, 1.0);
+      s.lineTo(0.0, 1.0);
+      s.closePath();
+      const topHole = new THREE.Path();
+      topHole.moveTo(0.16, 0.57);
+      topHole.lineTo(0.16, 0.84);
+      topHole.lineTo(0.50, 0.84);
+      topHole.lineTo(0.50, 0.57);
+      topHole.closePath();
+      const botHole = new THREE.Path();
+      botHole.moveTo(0.16, 0.16);
+      botHole.lineTo(0.16, 0.43);
+      botHole.lineTo(0.52, 0.43);
+      botHole.lineTo(0.52, 0.16);
+      botHole.closePath();
+      s.holes.push(topHole, botHole);
+      break;
+    }
+    case 'V': {
+      s.moveTo(0.26, 0.0);
+      s.lineTo(0.42, 0.0);
+      s.lineTo(0.68, 1.0);
+      s.lineTo(0.51, 1.0);
+      s.lineTo(0.34, 0.28);
+      s.lineTo(0.17, 1.0);
+      s.lineTo(0.0, 1.0);
+      s.closePath();
+      break;
+    }
+    case 'T': {
+      s.moveTo(0.26, 0.0);
+      s.lineTo(0.42, 0.0);
+      s.lineTo(0.42, 0.84);
+      s.lineTo(0.68, 0.84);
+      s.lineTo(0.68, 1.0);
+      s.lineTo(0.0, 1.0);
+      s.lineTo(0.0, 0.84);
+      s.lineTo(0.26, 0.84);
+      s.closePath();
+      break;
+    }
     case 'S': {
       s.moveTo(0.66, 0.84);
       s.lineTo(0.16, 0.84);
@@ -112,8 +197,8 @@ function createLetterShape(ch: string): THREE.Shape {
 }
 
 /**
- * Builds the compact, centered volumetric 3D "SEONEXA" wordmark + proportional
- * neon-green upward-growth arrow inside the emerald wireframe mesh.
+ * Builds the compact, centered volumetric 3D "CERBOVANT" wordmark + proportional
+ * upward-growth arrow inside the orbital telemetry rings.
  */
 export function buildSeonexaBrandCore(darkMode: boolean): {
   group: THREE.Group;
@@ -128,9 +213,9 @@ export function buildSeonexaBrandCore(darkMode: boolean): {
   group.add(coreTiltGroup);
 
   const textGroup = new THREE.Group();
-  const letters = ['S', 'E', 'O', 'N', 'E', 'X', 'A'];
+  const letters = ['C', 'E', 'R', 'B', 'O', 'V', 'A', 'N', 'T'];
   const letterWidth = 0.68;
-  const letterGap = 0.14;
+  const letterGap = 0.13;
 
   // Dual materials: [0] glowing cyan/ice-blue faces, [1] metallic white chamfered bevels
   const faceMat = new THREE.MeshStandardMaterial({
@@ -168,7 +253,7 @@ export function buildSeonexaBrandCore(darkMode: boolean): {
     textGroup.add(mesh);
   });
 
-  // Compute exact bounding box to center "SEONEXA" on local origin (0, 0, 0)
+  // Compute exact bounding box to center "CERBOVANT" on local origin (0, 0, 0)
   const box = new THREE.Box3().setFromObject(textGroup);
   const centerOffsetX = -0.5 * (box.max.x + box.min.x);
   const centerOffsetY = -0.5 * (box.max.y + box.min.y);
@@ -179,11 +264,11 @@ export function buildSeonexaBrandCore(darkMode: boolean): {
     child.position.z += centerOffsetZ;
   });
 
-  // Scale down compactly (~35% smaller footprint) so "SEONEXA" sits comfortably inside inner ring
-  textGroup.scale.set(0.21, 0.21, 0.21);
+  // Scale down compactly so "CERBOVANT" sits comfortably inside inner ring
+  textGroup.scale.set(0.165, 0.165, 0.165);
   coreTiltGroup.add(textGroup);
 
-  // Proportional glowing neon green upward-pointing triangle/arrow neatly above center of "SEONEXA"
+  // Proportional glowing upward-pointing triangle/arrow neatly above center of "CERBOVANT"
   const arrowShape = new THREE.Shape();
   arrowShape.moveTo(0, 0.14);
   arrowShape.lineTo(0.11, -0.02);

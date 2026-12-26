@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -158,7 +158,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       className="seonexa-card absolute left-0 top-7 w-56 rounded-xl p-2 space-y-1 z-50"
                     >
                       <Link href="/crawler" onClick={() => setOpenMenu(null)} className="seonexa-menu-item block rounded-lg px-3 py-2">
-                        <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>SEONEXABot Specs</div>
+                        <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>CERBOVANTBot Specs</div>
                         <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>User-Agent &amp; robots compliance</div>
                       </Link>
                       <Link href="/#faq" onClick={() => setOpenMenu(null)} className="seonexa-menu-item block rounded-lg px-3 py-2">
@@ -225,7 +225,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="lg:hidden border-t px-4 py-3 space-y-2 text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
               <Link href="/#engines" onClick={() => setMobileOpen(false)} className="block py-1.5">Intelligence Engines</Link>
               <Link href="/#pricing" onClick={() => setMobileOpen(false)} className="block py-1.5">Pricing &amp; Plans</Link>
-              <Link href="/crawler" onClick={() => setMobileOpen(false)} className="block py-1.5">SEONEXABot Docs</Link>
+              <Link href="/crawler" onClick={() => setMobileOpen(false)} className="block py-1.5">CERBOVANTBot Docs</Link>
               <Link href="/dashboard" onClick={() => setMobileOpen(false)} className="block py-1.5">Dashboard</Link>
               <Link href="/login" onClick={() => setMobileOpen(false)} className="block py-1.5">Sign In</Link>
             </div>
@@ -378,7 +378,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className="hidden lg:block w-60 shrink-0 border-r sticky top-0 h-screen"
         style={{
           borderColor: 'var(--border-subtle)',
-          backgroundColor: theme === 'dark' ? '#0A101D' : '#FFFFFF',
+          backgroundColor: theme === 'dark' ? '#01122D' : '#FFFFFF',
         }}
       >
         {sidebarContent}
@@ -411,10 +411,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           }}
         >
           <div className="flex items-center gap-2.5 text-xs">
-            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>SEONEXA Enterprise Workspace</span>
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>CERBOVANT Enterprise Workspace</span>
             <span style={{ color: 'var(--border-strong)' }}>/</span>
-            <span className="font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              {pathname.startsWith('/audits') ? 'Audit Intelligence' : pathname === '/dashboard' ? 'Overview' : pathname.replace('/', '') || 'Workspace'}
+            <span className="font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }} suppressHydrationWarning>
+              {pathname.startsWith('/audits') ? 'Audit Intelligence' : pathname === '/dashboard' ? 'Overview' : pathname === '/_not-found' ? 'Not Found' : pathname.replace('/', '') || 'Workspace'}
             </span>
           </div>
           <div className="flex items-center gap-2.5">

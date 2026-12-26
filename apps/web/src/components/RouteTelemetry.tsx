@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useMemo, useState } from 'react';
 import { ArrowRight, ExternalLink, Route, Search } from 'lucide-react';
@@ -60,7 +60,7 @@ export function RouteTelemetry({
             </h3>
           </div>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-            Select any route to highlight it simultaneously on the Earth Radar and SEONEXA ROOT Network.
+            Select any route to highlight it simultaneously on the Earth Radar and CERBOVANT ROOT Network.
           </p>
         </div>
 

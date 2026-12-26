@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+﻿import { randomUUID } from 'node:crypto';
 import {
   CRAWLER_REGISTRY,
   SCORING_RULES,
@@ -174,7 +174,7 @@ export function analyzeAeoReadiness(params: {
       provenance: 'directly_observed',
       confidenceExplanation: 'Directly evaluated from site robots.txt rules against documented AI search tokens.',
       detectionMethod: 'Robots.txt token matching',
-      source: 'SEONEXA AEO Engine',
+      source: 'CERBOVANT AEO Engine',
       isHeuristic: false,
       affectedUrl: `${params.seedOrigin}/robots.txt`,
       evidence: {
@@ -202,7 +202,7 @@ export function analyzeAeoReadiness(params: {
       provenance: 'directly_observed',
       confidenceExplanation: 'HTTP request to /llms.txt did not return HTTP 200.',
       detectionMethod: 'HTTP GET /llms.txt',
-      source: 'SEONEXA AEO Engine',
+      source: 'CERBOVANT AEO Engine',
       isHeuristic: true,
       affectedUrl: params.llmsTxt.url,
       evidence: {
@@ -307,14 +307,62 @@ export function analyzeAeoReadiness(params: {
   let selfContainedParaPages = 0;
   const pageEvidence: AeoPageEvidence[] = [];
 
-  for (const { page: p, ext } of aeoContentCohort) {
-    const ext = getEffectiveExtracted(p);
+  const makeAeoFinding = (
+    ruleKey: keyof typeof SCORING_RULES,
+    affectedUrl: string,
+    evidence: NormalizedFinding['evidence'],
+  ): NormalizedFinding => {
+    const rule = SCORING_RULES[ruleKey]!;
+    return {
+      id: randomUUID(),
+      ruleId: rule.ruleId,
+      ruleVersion: rule.ruleVersion,
+      issueFamily: rule.issueFamily,
+      category: 'aeo',
+      title: rule.title,
+      description: rule.description,
+      severity: rule.severity,
+      confidence: 'HIGH',
+      provenance: 'directly_observed',
+      confidenceExplanation: 'Directly evaluated from page HTML, meta directives, and headers.',
+      detectionMethod: 'AEO HTML & header inspection',
+      source: 'CERBOVANT AEO Engine',
+      isHeuristic: rule.isHeuristic,
+      affectedUrl,
+      evidence,
+      remediationGuidance: rule.remediationGuidance,
+      timestamp: new Date().toISOString(),
+    };
+  };
+
+  for (const { page: p, ext, classification } of aeoContentCohort) {
     if (!ext) continue;
+    const xRobots = (p.headers['x-robots-tag'] ?? '').toLowerCase();
+    const metaRobots = (ext.metaRobots ?? '').toLowerCase();
+    if (/\b(noai|noimageai)\b/.test(`${metaRobots} ${xRobots}`)) {
+      findings.push(
+        makeAeoFinding('AEO_NOAI_DIRECTIVE', p.url, {
+          url: p.url,
+          detectedValue: `AI opt-out directive detected (${metaRobots || xRobots})`,
+          expectedCondition: 'Remove noai/noimageai if AI answer engine inclusion is desired',
+        }),
+      );
+    }
+
     const hasSchema = ext.structuredData.some((s) => s.format === 'json-ld' && s.validJson);
     const hasEntity = ext.structuredData.some((s) =>
       s.types.some((t) => ['Organization', 'WebSite', 'LocalBusiness'].includes(t)),
     );
     const hasAttribution = Boolean(ext.authorText || ext.publishedDate || ext.modifiedDate);
+    if (classification.pageType === 'blog' && !hasAttribution) {
+      findings.push(
+        makeAeoFinding('AEO_MISSING_AUTHOR_OR_DATES', p.url, {
+          url: p.url,
+          detectedValue: 'Blog/article page missing visible or structured author and publication/modified dates',
+          expectedCondition: 'Include author attribution and datePublished/dateModified metadata',
+        }),
+      );
+    }
     const visibleH = ext.headings.filter((h) => !h.isHidden);
     const primaryH = visibleH.filter((h) => !h.inChromeRegion);
     const candidateH = primaryH.length > 0 ? primaryH : visibleH;
@@ -434,7 +482,7 @@ export function analyzeAeoReadiness(params: {
       pageEvidence,
       methodologyNote: `Evaluated across ${indexablePages.length} eligible HTML page(s)${isProvisionalSample ? ' (provisional small sample)' : ''}. Technical accessibility is measured separately from heuristic extractability signals.`,
       disclaimer:
-        'Internal SEONEXA AEO Readiness rubric (0-100). Not an official score from Google, OpenAI, Anthropic, or Perplexity, and does not guarantee AI citations.',
+        'Internal CERBOVANT AEO Readiness rubric (0-100). Not an official score from Google, OpenAI, Anthropic, or Perplexity, and does not guarantee AI citations.',
     },
     llmsTxt: params.llmsTxt,
     crawlerAccessSummary: {

@@ -5,7 +5,9 @@ import { SsrfBlockedError, validateAndResolveUrl, validateIpAddress } from '@seo
 import {
   buildApiApp,
   ensureAdminAccount,
+  getIntegrationEncryptionSecret,
   InMemoryProgressBus,
+  SESSION_COOKIE_NAME,
 } from '@seo-auditor/api';
 
 describe('Security: SSRF Protection', () => {
@@ -202,6 +204,71 @@ describe('Security: Multi-User SaaS Data Isolation & Authorization', () => {
     expect(adminBigAudit.statusCode).toBe(201);
 
     await ssrfApp.close();
+    await app.close();
+    await conn.close();
+  });
+
+  it('enforces production encryption secrets, security headers, cookie CSRF Origin check, and OAuth state validation', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevEncKey = process.env.INTEGRATION_ENCRYPTION_KEY;
+    const prevAuthSec = process.env.AUTH_SECRET;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.INTEGRATION_ENCRYPTION_KEY;
+      delete process.env.AUTH_SECRET;
+      expect(() => getIntegrationEncryptionSecret()).toThrow(/FATAL/);
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      if (prevEncKey !== undefined) process.env.INTEGRATION_ENCRYPTION_KEY = prevEncKey;
+      if (prevAuthSec !== undefined) process.env.AUTH_SECRET = prevAuthSec;
+    }
+
+    const conn = await createDatabaseConnection();
+    await runMigrations(conn);
+    const storage = new ObjectStorageService({ localBaseDir: './storage/test-sec-m1-artifacts' });
+    const progressBus = new InMemoryProgressBus();
+    const app = await buildApiApp({
+      db: conn.db,
+      dbDriver: conn.driver,
+      storage,
+      dispatcher: { enqueueAudit: async (id) => ({ bullJobId: `noop-${id}` }) },
+      progressBus,
+      ssrfOptions: { allowLoopbackForTesting: true, allowedPorts: undefined },
+    });
+
+    const health = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(health.statusCode).toBe(200);
+    expect(health.headers['x-content-type-options']).toBe('nosniff');
+    expect(health.headers['x-frame-options']).toBe('DENY');
+
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'csrf-check@example.com', password: 'StrongPassword!123', name: 'CSRF User' },
+    });
+    expect(reg.statusCode).toBe(201);
+    const token = (reg.json() as { token: string }).token;
+
+    // Cross-origin cookie-authenticated POST must be blocked
+    const crossOriginPost = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      headers: {
+        origin: 'https://evil-attacker.example',
+        cookie: `${SESSION_COOKIE_NAME}=${token}`,
+      },
+      payload: { name: 'Blocked Project' },
+    });
+    expect(crossOriginPost.statusCode).toBe(403);
+
+    // GSC OAuth callback without valid state must fail with 400
+    const badOauth = await app.inject({
+      method: 'GET',
+      url: '/api/integrations/gsc/callback?code=dummy&state=tampered-state',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(badOauth.statusCode).toBe(400);
+
     await app.close();
     await conn.close();
   });

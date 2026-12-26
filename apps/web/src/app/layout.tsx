@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import '@fontsource-variable/outfit';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/space-grotesk';
 import './globals.css';
@@ -6,7 +7,7 @@ import { Providers } from '@/components/Providers';
 import { AppShell } from '@/components/AppShell';
 
 export const metadata: Metadata = {
-  title: 'SEONEXA — Website SEO & AI Search Readiness Intelligence',
+  title: 'CERBOVANT — Website SEO & AI Search Readiness Intelligence',
   description:
     'Analyze technical SEO, website performance, content quality, and AI search readiness in one complete audit.',
 };

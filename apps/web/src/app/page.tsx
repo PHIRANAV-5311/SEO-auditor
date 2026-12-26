@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -47,7 +47,7 @@ const DEFAULT_CONFIG: AuditConfigValues = {
 
 const FAQ_ITEMS = [
   {
-    q: 'Does SEONEXA fabricate scores or simulate crawler runs?',
+    q: 'Does CERBOVANT fabricate scores or simulate crawler runs?',
     a: 'No. Every HTTP response, rendered Chromium DOM diff, canonical conflict, structured data check, and Lighthouse/CrUX measurement is traced directly to crawled URLs or connected provider responses. Unavailable metrics remain explicitly labeled unavailable.',
   },
   {
@@ -55,8 +55,8 @@ const FAQ_ITEMS = [
     a: 'Guest sessions can launch complete audits up to 500 HTML pages immediately without configuration. Registered accounts unlock up to 10,000 HTML pages, persistent project workspaces, encrypted third-party API integrations, and historical audit comparisons.',
   },
   {
-    q: 'How does SEONEXA evaluate AI Search Readiness (AEO)?',
-    a: 'SEONEXA inspects robots policies separately across Search Indexing bots, Model Training tokens, and User-Triggered AI assistants (Googlebot, Google-Extended, GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, PerplexityBot), verifies /llms.txt, structured schema entities, and machine extractability.',
+    q: 'How does CERBOVANT evaluate AI Search Readiness (AEO)?',
+    a: 'CERBOVANT inspects robots policies separately across Search Indexing bots, Model Training tokens, and User-Triggered AI assistants (Googlebot, Google-Extended, GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, PerplexityBot), verifies /llms.txt, structured schema entities, and machine extractability.',
   },
   {
     q: 'Does marking a recommendation complete immediately inflate my score?',
@@ -152,7 +152,7 @@ export default function LandingPage() {
                 }}
               >
                 <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: palette.green }} />
-                SEONEXA Enterprise · v5.0
+                CERBOVANT Enterprise · v5.0
               </div>
 
               <h1
@@ -327,7 +327,7 @@ export default function LandingPage() {
             Multi-Stage Execution Pipeline
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            How SEONEXA Audits Your Entire Website Infrastructure
+            How CERBOVANT Audits Your Entire Website Infrastructure
           </h2>
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
             From SSRF-hardened raw HTML inspection to real Chromium DOM comparison and deterministic scoring.
@@ -374,7 +374,7 @@ export default function LandingPage() {
             { icon: Gauge, color: palette.orange, title: 'Performance & Core Web Vitals', desc: 'Strictly separates Lighthouse laboratory runs (LCP, CLS, TBT, TTFB) from CrUX 75th percentile field measurements.' },
             { icon: Bot, color: palette.violet, title: 'AEO & AI Search Readiness', desc: 'Bot policy classification across Search, Training, and User Assistants plus /llms.txt checks, JSON-LD entity clarity, and extractability.' },
             { icon: Link2, color: palette.blue, title: 'Off-Page Backlinks', desc: 'Integrates encrypted Moz, Ahrefs, or Semrush credentials to measure referring domains, link authority, and competitor baselines honestly.' },
-            { icon: Radar, color: palette.cyan, title: '3D Earth Radar & Crawler Network', desc: 'Real-time SSE link telemetry synchronized across our Three.js Earth globe, SEONEXA ROOT robotic spider topology, and route logs.' },
+            { icon: Radar, color: palette.cyan, title: '3D Earth Radar & Crawler Network', desc: 'Real-time SSE link telemetry synchronized across our Three.js Earth globe, CERBOVANT ROOT robotic spider topology, and route logs.' },
           ].map((eng) => {
             const Icon = eng.icon;
             return (
@@ -545,12 +545,12 @@ export default function LandingPage() {
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 flex flex-wrap items-center justify-between gap-4 text-xs" style={{ color: 'var(--text-secondary)' }}>
           <div className="flex items-center gap-2.5">
             <SeonexaCubeMark size={20} />
-            <span className="font-display font-bold" style={{ color: 'var(--text-primary)' }}>SEONEXA</span>
+            <span className="font-display font-bold" style={{ color: 'var(--text-primary)' }}>CERBOVANT</span>
             <span>· Deterministic SEO &amp; AI Search Readiness Intelligence (Rubric v5.0.0)</span>
           </div>
           <div className="flex flex-wrap gap-5">
             <Link href="/dashboard" className="hover:underline">Workspace</Link>
-            <Link href="/crawler" className="hover:underline">SEONEXABot Specs</Link>
+            <Link href="/crawler" className="hover:underline">CERBOVANTBot Specs</Link>
             <Link href="/integrations" className="hover:underline">Integrations</Link>
             <Link href="/login" className="hover:underline">Sign In</Link>
           </div>

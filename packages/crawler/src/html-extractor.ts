@@ -67,6 +67,8 @@ export interface ExtractedHtmlData {
   hasConflictingCanonicals: boolean;
   metaRobots: string | null;
   lang: string | null;
+  viewport: string | null;
+  mixedContentUrls: string[];
   openGraph: Record<string, string>;
   twitterCard: Record<string, string>;
   hreflangLinks: Array<{ hreflang: string; href: string }>;
@@ -158,6 +160,19 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
   const combinedRobots = [robotsContent, googlebotContent].filter(Boolean).join(', ');
   const metaRobots = combinedRobots.length > 0 ? combinedRobots : null;
   const lang = $('html').attr('lang')?.trim() ?? null;
+  const viewportRaw = $('meta[name="viewport" i]').attr('content')?.trim() ?? '';
+  const viewport = viewportRaw.length > 0 ? viewportRaw : null;
+
+  const mixedContentSet = new Set<string>();
+  if (pageOrigin.startsWith('https://')) {
+    $('img[src], script[src], iframe[src], link[rel="stylesheet" i][href]').each((_, el) => {
+      const ref = ($(el).attr('src') ?? $(el).attr('href') ?? '').trim();
+      if (/^http:\/\//i.test(ref)) {
+        mixedContentSet.add(ref);
+      }
+    });
+  }
+  const mixedContentUrls = Array.from(mixedContentSet);
 
   const openGraph: Record<string, string> = {};
   $('meta[property^="og:" i]').each((_, el) => {
@@ -480,6 +495,8 @@ export function extractHtmlData(html: string, pageUrl: string): ExtractedHtmlDat
     hasConflictingCanonicals,
     metaRobots,
     lang,
+    viewport,
+    mixedContentUrls,
     openGraph,
     twitterCard,
     hreflangLinks,

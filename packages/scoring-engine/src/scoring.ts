@@ -1,4 +1,4 @@
-import {
+﻿import {
   CURRENT_RUBRIC,
   SCORING_RULES,
   type AeoScoreBreakdown,
@@ -249,7 +249,7 @@ export function calculateOverallScores(input: ScoringInput): OverallScoreResult 
     aeoReadinessScore: input.aeoScoreBreakdown,
     findingSummary,
     deductionLedger,
-    methodologyDisclaimer: `SEO Health Score is an internal SEONEXA v${rubric.version} rubric weighted across measured pillars. It is not an official Google score or ranking factor.`,
+    methodologyDisclaimer: `SEO Health Score is an internal CERBOVANT v${rubric.version} rubric weighted across measured pillars. It is not an official Google score or ranking factor.`,
     calculatedAt: input.calculatedAt ?? new Date().toISOString(),
   };
 }

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+﻿import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -227,7 +227,7 @@ export async function ensureAdminAccount(params: {
 }): Promise<{ userId: string; organizationId: string; email: string }> {
   const normalizedEmail = params.email.toLowerCase();
   const passwordHash = await hashPassword(params.password);
-  const displayName = params.name?.trim() || 'SEONEXA R&D Master Admin';
+  const displayName = params.name?.trim() || 'CERBOVANT R&D Master Admin';
 
   const [existing] = await params.db.select().from(users).where(eq(users.email, normalizedEmail));
   if (existing) {
@@ -253,7 +253,7 @@ export async function ensureAdminAccount(params: {
       const [org] = await params.db
         .insert(organizations)
         .values({
-          name: 'SEONEXA R&D Master Workspace',
+          name: 'CERBOVANT R&D Master Workspace',
           slug: `rnd-master-${randomBytes(4).toString('hex')}`,
           isPersonal: false,
         })
@@ -288,7 +288,7 @@ export async function ensureAdminAccount(params: {
   const [org] = await params.db
     .insert(organizations)
     .values({
-      name: 'SEONEXA R&D Master Workspace',
+      name: 'CERBOVANT R&D Master Workspace',
       slug: `rnd-master-${randomBytes(4).toString('hex')}`,
       isPersonal: false,
     })

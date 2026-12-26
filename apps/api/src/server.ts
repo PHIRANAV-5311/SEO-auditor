@@ -1,15 +1,19 @@
-import { createDatabaseConnection, runMigrations } from '@seo-auditor/database';
+﻿import { createDatabaseConnection, runMigrations } from '@seo-auditor/database';
 import { ObjectStorageService } from '@seo-auditor/report-engine';
 import {
   buildApiApp,
   createBullMqDispatcher,
   createInProcessDispatcher,
+  getAuthSigningSecret,
+  getIntegrationEncryptionSecret,
   InMemoryProgressBus,
   RedisProgressBus,
 } from './app.js';
 import { ensureAdminAccount } from './auth.js';
 
 async function main() {
+  getIntegrationEncryptionSecret();
+  getAuthSigningSecret();
   const dbConn = await createDatabaseConnection();
   await runMigrations(dbConn);
 
@@ -22,7 +26,7 @@ async function main() {
       password: seedAdminPassword,
       name: process.env.SEED_ADMIN_NAME,
     });
-    console.log(`SEONEXA Master R&D Admin ready: ${seedAdminEmail}`);
+    console.log(`CERBOVANT Master R&D Admin ready: ${seedAdminEmail}`);
   }
 
   const storage = new ObjectStorageService();
@@ -43,7 +47,7 @@ async function main() {
 
   const port = Number(process.env.API_PORT ?? process.env.PORT ?? 4000);
   await app.listen({ port, host: '0.0.0.0' });
-  console.log(`SEONEXA API listening on http://0.0.0.0:${port} (db=${dbConn.driver}, queue=${redisUrl ? 'bullmq' : 'in-process'})`);
+  console.log(`CERBOVANT API listening on http://0.0.0.0:${port} (db=${dbConn.driver}, queue=${redisUrl ? 'bullmq' : 'in-process'})`);
 
   const shutdown = async () => {
     await app.close();

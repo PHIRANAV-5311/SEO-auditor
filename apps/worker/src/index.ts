@@ -1,4 +1,4 @@
-import http from 'node:http';
+﻿import http from 'node:http';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { createDatabaseConnection, runMigrations, auditJobs, eq } from '@seo-auditor/database';
@@ -69,7 +69,7 @@ async function startWorker() {
     res.end();
   });
   server.listen(port, '0.0.0.0', () => {
-    console.log(`SEONEXA Worker running (health :${port}, queue ${AUDIT_QUEUE_NAME})`);
+    console.log(`CERBOVANT Worker running (health :${port}, queue ${AUDIT_QUEUE_NAME})`);
   });
 
   const shutdown = async () => {

@@ -1,3 +1,6 @@
+﻿import { existsSync } from 'node:fs';
+import { dirname, resolve as resolvePath } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
 import type {
   AuditConfig,
@@ -29,8 +32,8 @@ export async function generateAuditPdfBuffer(input: PdfReportInput): Promise<Buf
       size: 'A4',
       margins: { top: 48, bottom: 48, left: 48, right: 48 },
       info: {
-        Title: `SEONEXA Report - ${input.targetUrl}`,
-        Author: 'SEONEXA V4',
+        Title: `CERBOVANT Report - ${input.targetUrl}`,
+        Author: 'CERBOVANT V4',
       },
     });
 
@@ -41,22 +44,35 @@ export async function generateAuditPdfBuffer(input: PdfReportInput): Promise<Buf
 
     const drawHeading = (text: string) => {
       doc.moveDown(0.8);
-      doc.font('Helvetica-Bold').fontSize(14).fillColor('#0F172A').text(text);
-      doc.moveTo(48, doc.y + 2).lineTo(547, doc.y + 2).strokeColor('#CBD5E1').lineWidth(0.75).stroke();
+      doc.font('Helvetica-Bold').fontSize(14).fillColor('#01122D').text(text);
+      doc.moveTo(48, doc.y + 2).lineTo(547, doc.y + 2).strokeColor('#CDCDCC').lineWidth(0.75).stroke();
       doc.moveDown(0.5);
     };
 
-    // Header Banner
-    doc.rect(0, 0, 595.28, 92).fill('#0A0A0A');
-    doc.font('Helvetica-Bold').fontSize(20).fillColor('#00F0FF').text('SEONEXA', 48, 26);
-    doc.font('Helvetica').fontSize(10).fillColor('#E2E8F0').text('Website SEO & AI Search Readiness Report', 48, 52);
-    doc.font('Helvetica').fontSize(9).fillColor('#94A3B8').text(`Audit ID: ${input.auditId}`, 350, 30, { align: 'right', width: 197 });
+    // Header Banner (Logo Navy #01122D + Guardian Blue #2A9DED + Silver Mist #CDCDCC)
+    doc.rect(0, 0, 595.28, 96).fill('#01122D');
+    const __pdfDir = dirname(fileURLToPath(import.meta.url));
+    const logoCandidates = [
+      resolvePath(process.cwd(), 'brand/cerbovant-logo.png'),
+      resolvePath(__pdfDir, '../../../brand/cerbovant-logo.png'),
+      resolvePath(__pdfDir, '../../../../brand/cerbovant-logo.png'),
+    ];
+    const logoPath = logoCandidates.find((p) => existsSync(p));
+    let titleX = 48;
+    if (logoPath) {
+      doc.rect(48, 22, 52, 52).fill('#01122D');
+      doc.image(logoPath, 48, 22, { fit: [52, 52], align: 'center', valign: 'center' });
+      titleX = 110;
+    }
+    doc.font('Helvetica-Bold').fontSize(20).fillColor('#2A9DED').text('CERBOVANT', titleX, 26);
+    doc.font('Helvetica').fontSize(10).fillColor('#F5F7FA').text('Website SEO & AI Search Readiness Report', titleX, 52);
+    doc.font('Helvetica').fontSize(9).fillColor('#CDCDCC').text(`Audit ID: ${input.auditId}`, 350, 30, { align: 'right', width: 197 });
     doc.text(`Generated: ${input.auditDateIso}`, 350, 46, { align: 'right', width: 197 });
     doc.text(`Rubric Version: v${input.scores.rubricVersion}`, 350, 62, { align: 'right', width: 197 });
 
-    doc.y = 112;
-    doc.font('Helvetica-Bold').fontSize(13).fillColor('#0F172A').text(`Target Website: ${input.targetUrl}`);
-    doc.font('Helvetica').fontSize(9.5).fillColor('#475569').text(
+    doc.y = 114;
+    doc.font('Helvetica-Bold').fontSize(13).fillColor('#01122D').text(`Target Website: ${input.targetUrl}`);
+    doc.font('Helvetica').fontSize(9.5).fillColor('#1A3344').text(
       `Profile: ${input.config.deviceProfile} | Scope: ${input.config.scopePolicy} | Max Pages: ${input.config.maxPages} | Rendering: ${input.config.enableRendering ? 'Chromium Enabled' : 'Disabled'}`,
     );
 

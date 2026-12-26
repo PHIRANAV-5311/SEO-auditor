@@ -1,5 +1,5 @@
-import { EventEmitter } from 'node:events';
-import { randomUUID } from 'node:crypto';
+﻿import { EventEmitter } from 'node:events';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
@@ -216,9 +216,38 @@ export interface BuildAppOptions {
   corsOrigins?: string[];
 }
 
+const DEV_ONLY_FALLBACK_SECRET = 'seonexa-local-dev-only-key-32-chars';
+
+export function getIntegrationEncryptionSecret(): string {
+  const configured = process.env.INTEGRATION_ENCRYPTION_KEY?.trim() || process.env.AUTH_SECRET?.trim();
+  if (process.env.NODE_ENV === 'production') {
+    if (!configured || configured.length < 32 || configured.includes('replace-with') || configured === 'dev-secret-change-me') {
+      throw new Error('FATAL: INTEGRATION_ENCRYPTION_KEY or AUTH_SECRET (>= 32 chars) must be set in production.');
+    }
+    return configured;
+  }
+  return configured && configured.length >= 16 ? configured : DEV_ONLY_FALLBACK_SECRET;
+}
+
+export function getAuthSigningSecret(): string {
+  const configured = process.env.AUTH_SECRET?.trim() || process.env.INTEGRATION_ENCRYPTION_KEY?.trim();
+  if (process.env.NODE_ENV === 'production') {
+    if (!configured || configured.length < 32 || configured.includes('replace-with') || configured === 'dev-secret-change-me') {
+      throw new Error('FATAL: AUTH_SECRET (>= 32 chars) must be set in production.');
+    }
+    return configured;
+  }
+  return configured && configured.length >= 16 ? configured : DEV_ONLY_FALLBACK_SECRET;
+}
+
+const GSC_OAUTH_STATE_COOKIE = 'seonexa_gsc_oauth_state';
+
 export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstance> {
   const { db, storage, dispatcher, progressBus } = opts;
   const ssrfOptions = opts.ssrfOptions ?? {};
+  // Validate production secrets immediately on app construction
+  getIntegrationEncryptionSecret();
+  getAuthSigningSecret();
 
   const app = Fastify({ logger: false });
 
@@ -238,20 +267,47 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     max: 300,
     timeWindow: '1 minute',
   });
-  await app.register(swagger, {
-    openapi: {
-      info: {
-        title: 'SEONEXA V4 API',
-        description: 'Production-grade SEO & AEO Website Intelligence API',
-        version: '4.0.0',
-      },
-    },
-  });
-  await app.register(swaggerUi, {
-    routePrefix: '/docs',
+
+  // HTTP Security Headers on all API responses
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (process.env.NODE_ENV === 'production') {
+      reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
   });
 
-  app.get('/openapi.json', async () => app.swagger());
+  // CSRF Origin validation for cookie-authenticated state-changing requests
+  app.addHook('preHandler', async (req, reply) => {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return;
+    const hasBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
+    const hasSessionCookie = Boolean(req.cookies?.[SESSION_COOKIE_NAME]);
+    if (hasSessionCookie && !hasBearer) {
+      const origin = req.headers.origin;
+      if (origin && !allowedOrigins.includes(origin)) {
+        return reply.status(403).send({ error: 'Forbidden: cross-origin state mutation blocked.' });
+      }
+    }
+  });
+
+  const docsEnabled = process.env.NODE_ENV !== 'production' || process.env.ENABLE_OPENAPI_DOCS === 'true';
+  if (docsEnabled) {
+    await app.register(swagger, {
+      openapi: {
+        info: {
+          title: 'CERBOVANT V4 API',
+          description: 'Production-grade SEO & AEO Website Intelligence API',
+          version: '4.0.0',
+        },
+      },
+    });
+    await app.register(swaggerUi, {
+      routePrefix: '/docs',
+    });
+
+    app.get('/openapi.json', async () => app.swagger());
+  }
 
   // Health Check
   app.get('/api/health', async () => ({
@@ -264,7 +320,9 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
   }));
 
   // AUTH ROUTES
-  app.post('/api/auth/register', async (req, reply) => {
+  const authRateLimit = { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } };
+
+  app.post('/api/auth/register', authRateLimit, async (req, reply) => {
     const parsed = registerRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: 'Validation error', details: parsed.error.flatten() });
@@ -290,7 +348,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     });
   });
 
-  app.post('/api/auth/login', async (req, reply) => {
+  app.post('/api/auth/login', authRateLimit, async (req, reply) => {
     const parsed = loginRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: 'Validation error', details: parsed.error.flatten() });
@@ -357,7 +415,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     };
   });
 
-  app.post('/api/auth/forgot-password', async (req, reply) => {
+  app.post('/api/auth/forgot-password', authRateLimit, async (req, reply) => {
     const parsed = forgotPasswordRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: 'Invalid email' });
@@ -377,7 +435,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     };
   });
 
-  app.post('/api/auth/reset-password', async (req, reply) => {
+  app.post('/api/auth/reset-password', authRateLimit, async (req, reply) => {
     const parsed = resetPasswordRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: 'Invalid reset payload' });
@@ -1495,7 +1553,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
       return reply.status(400).send({ error: 'Invalid integration payload', details: parsed.error.flatten() });
     }
 
-    const encSecret = process.env.INTEGRATION_ENCRYPTION_KEY ?? process.env.AUTH_SECRET ?? 'dev-secret-change-me';
+    const encSecret = getIntegrationEncryptionSecret();
     const encrypted = encryptCredentials({ apiKey: parsed.data.apiKey }, encSecret);
 
     const [created] = await db
@@ -1536,10 +1594,20 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
     if (!clientId) {
       return reply.status(503).send({ error: 'GOOGLE_CLIENT_ID is not configured on the server.' });
     }
+    const nonce = randomBytes(24).toString('base64url');
+    const payload = `${nonce}.${auth.organizationId}`;
+    const sig = createHmac('sha256', getAuthSigningSecret()).update(payload).digest('base64url');
+    reply.setCookie(GSC_OAUTH_STATE_COOKIE, `${payload}.${sig}`, {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 600,
+    });
     const authUrl = buildGscAuthUrl({
       clientId,
       redirectUri,
-      state: auth.organizationId,
+      state: nonce,
     });
     return { authUrl };
   });
@@ -1550,6 +1618,27 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
       const auth = await resolveAuthContext(db, req);
       if (!auth) return reply.status(401).send({ error: 'Authentication required' });
       if (!req.query.code) return reply.status(400).send({ error: 'Missing OAuth code' });
+
+      const stateCookie = req.cookies?.[GSC_OAUTH_STATE_COOKIE];
+      reply.clearCookie(GSC_OAUTH_STATE_COOKIE, { path: '/' });
+      const parts = stateCookie?.split('.') ?? [];
+      if (parts.length !== 3 || !req.query.state) {
+        return reply.status(400).send({ error: 'Invalid or missing OAuth state.' });
+      }
+      const [cookieNonce, cookieOrgId, cookieSig] = parts;
+      const expectedSig = createHmac('sha256', getAuthSigningSecret())
+        .update(`${cookieNonce}.${cookieOrgId}`)
+        .digest('base64url');
+      const sigBuf = Buffer.from(cookieSig ?? '');
+      const expBuf = Buffer.from(expectedSig);
+      if (
+        sigBuf.length !== expBuf.length ||
+        !timingSafeEqual(sigBuf, expBuf) ||
+        cookieNonce !== req.query.state ||
+        cookieOrgId !== auth.organizationId
+      ) {
+        return reply.status(400).send({ error: 'OAuth state verification failed.' });
+      }
 
       const clientId = process.env.GOOGLE_CLIENT_ID;
       const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
@@ -1564,7 +1653,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
         clientSecret,
         redirectUri,
       });
-      const encSecret = process.env.INTEGRATION_ENCRYPTION_KEY ?? process.env.AUTH_SECRET ?? 'dev-secret-change-me';
+      const encSecret = getIntegrationEncryptionSecret();
       const encrypted = encryptCredentials(tokens, encSecret);
 
       await db.insert(integrationConnections).values({
@@ -1619,7 +1708,7 @@ export async function buildApiApp(opts: BuildAppOptions): Promise<FastifyInstanc
       system: {
         dbDriver: opts.dbDriver,
         storageProvider: storage.provider,
-        crawlerUserAgent: process.env.CRAWLER_USER_AGENT ?? 'SEONEXABot/1.0 (+https://seonexa.example.com/crawler)',
+        crawlerUserAgent: process.env.CRAWLER_USER_AGENT ?? 'CERBOVANTBot/1.0 (+https://cerbovant.example.com/crawler)',
         counts: {
           users: allUsers.length,
           organizations: allOrgs.length,

@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -355,7 +355,7 @@ export function EarthRadar({
             <div className="flex items-center gap-2">
               <Radio className="h-4 w-4" style={{ color: palette.cyan }} aria-hidden="true" />
               <h3 className="font-display text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
-                SEONEXA Planetary Earth Radar
+                CERBOVANT Planetary Earth Radar
               </h3>
               <span
                 className="rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase"

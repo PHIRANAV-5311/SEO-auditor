@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useState } from 'react';
 import { CheckCircle2, Download, Eye, FileText, X } from 'lucide-react';
@@ -103,7 +103,7 @@ export function AuditReportPreview({
           <div className="relative z-10">
             <div className="inline-flex items-center gap-1.5">
               <SeonexaCubeMark size={18} />
-              <span className="font-display text-xs font-extrabold tracking-wider text-[#0B2240]">SEONEXA</span>
+              <span className="font-display text-xs font-extrabold tracking-wider text-[#0B2240]">CERBOVANT</span>
             </div>
             <div className="font-display text-lg font-extrabold text-[#0F172A] mt-1">SEO Audit Report</div>
             <div className="font-mono text-[11px] font-medium text-[#334155] truncate max-w-[260px]">{targetUrl}</div>

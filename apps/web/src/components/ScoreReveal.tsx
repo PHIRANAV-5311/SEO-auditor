@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useEffect, useState } from 'react';
 import {
@@ -147,13 +147,13 @@ export function ScoreReveal({
 
   return (
     <section
-      aria-label="SEONEXA Intelligence Core"
+      aria-label="CERBOVANT Intelligence Core"
       className="seonexa-card relative overflow-hidden rounded-2xl p-6 space-y-6"
       style={{
         background:
           theme === 'dark'
-            ? 'radial-gradient(ellipse at 50% 66%, rgba(0, 217, 255, 0.16) 0%, rgba(10, 25, 48, 0.94) 50%, #050A15 100%)'
-            : 'radial-gradient(ellipse at 50% 66%, rgba(0, 127, 158, 0.08) 0%, #FFFFFF 55%, #F3F7FC 100%)',
+            ? 'radial-gradient(ellipse at 50% 66%, rgba(42, 157, 237, 0.14) 0%, rgba(26, 51, 68, 0.92) 50%, #01122D 100%)'
+            : 'radial-gradient(ellipse at 50% 66%, rgba(42, 157, 237, 0.08) 0%, #FFFFFF 55%, #F4F6F8 100%)',
       }}
     >
       {/* Top Status Bar */}

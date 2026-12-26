@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+﻿import { randomUUID } from 'node:crypto';
 import { SCORING_RULES, type NormalizedFinding } from '@seo-auditor/shared';
 import { getEffectiveExtracted, isEligibleHtmlRecord, type CrawledPageRecord } from './types.js';
 import { isNoindexDirective } from './technical.js';
@@ -82,7 +82,7 @@ function makeOnPageFinding(
     provenance: 'directly_observed',
     confidenceExplanation: 'Directly verified in parsed HTML/rendered DOM elements.',
     detectionMethod: 'DOM element and content extraction',
-    source: 'SEONEXA On-Page Analyzer',
+    source: 'CERBOVANT On-Page Analyzer',
     isHeuristic: rule.isHeuristic,
     affectedUrl,
     evidence,
@@ -112,6 +112,7 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
 } {
   const findings: NormalizedFinding[] = [];
   const titleMap = new Map<string, string[]>();
+  const descMap = new Map<string, string[]>();
   const shinglesByPage: Array<{ url: string; shingles: Set<string> }> = [];
   const readabilityScores: number[] = [];
 
@@ -166,6 +167,20 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
       const group = titleMap.get(normTitle) ?? [];
       group.push(page.url);
       titleMap.set(normTitle, group);
+
+      if (!classification.isUtilityPage) {
+        const titleLen = ext.title.trim().length;
+        if (titleLen > 65) {
+          findings.push(
+            makeOnPageFinding('ONPAGE_TITLE_OR_DESC_LENGTH', page.url, {
+              url: page.url,
+              detectedValue: `<title> length is ${titleLen} chars ("${ext.title.trim().slice(0, 70)}")`,
+              expectedCondition: 'Keep <title> concise (<= 65 characters) to avoid SERP truncation',
+              htmlElement: `<title>${ext.title.trim().slice(0, 70)}</title>`,
+            }),
+          );
+        }
+      }
     }
 
     // 2. Meta description check (skip utility pages like checkout/account/attachments)
@@ -179,6 +194,24 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
           htmlElement: '<head>',
         }),
       );
+    } else if (ext.metaDescription && ext.metaDescription.trim().length > 0) {
+      const normDesc = ext.metaDescription.replace(/\s+/g, ' ').trim().toLowerCase();
+      const dGroup = descMap.get(normDesc) ?? [];
+      dGroup.push(page.url);
+      descMap.set(normDesc, dGroup);
+
+      if (!classification.isUtilityPage) {
+        const descLen = ext.metaDescription.trim().length;
+        if (descLen > 165) {
+          findings.push(
+            makeOnPageFinding('ONPAGE_TITLE_OR_DESC_LENGTH', page.url, {
+              url: page.url,
+              detectedValue: `Meta description length is ${descLen} chars`,
+              expectedCondition: 'Keep meta description concise (<= 165 characters) to avoid SERP truncation',
+            }),
+          );
+        }
+      }
     }
 
     // 3. Heading structure check (ignore hidden & chrome/nav/footer template headings)
@@ -250,6 +283,44 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
       );
     }
 
+    // 4b. Images missing explicit width/height dimensions (CLS prevention)
+    const missingDimImgs = ext.images.filter((img) => !img.isDecorative && (!img.width || !img.height));
+    if (missingDimImgs.length > 0) {
+      const firstDimImg = missingDimImgs[0]!;
+      findings.push(
+        makeOnPageFinding('ONPAGE_IMAGES_MISSING_DIMENSIONS', page.url, {
+          url: page.url,
+          targetUrl: firstDimImg.resolvedSrc ?? firstDimImg.src,
+          uniqueSourcePagesCount: 1,
+          rawOccurrencesCount: missingDimImgs.length,
+          detectedValue: `${missingDimImgs.length} image(s) missing width/height attributes (sample: ${firstDimImg.src.slice(0, 90)})`,
+          expectedCondition: 'Declare explicit width and height attributes to prevent layout shifts (CLS)',
+          htmlElement: `<img src="${firstDimImg.src.slice(0, 100)}">`,
+        }),
+      );
+    }
+
+    // 4c. Context-aware thin content check (only for content-focused pages, never utility/contact/checkout)
+    const isContentFocused = ['blog', 'informational', 'product', 'category'].includes(classification.pageType);
+    if (isContentFocused && ext.wordCount < 150) {
+      findings.push(
+        makeOnPageFinding(
+          'ONPAGE_THIN_CONTENT',
+          page.url,
+          {
+            url: page.url,
+            detectedValue: `${ext.wordCount} main-content words on ${classification.pageType} page (< 150 threshold)`,
+            expectedCondition: 'Provide substantive, helpful main content tailored to the page intent',
+          },
+          {
+            confidence: 'MEDIUM',
+            provenance: 'inferred',
+            confidenceExplanation: 'Evaluated main-content word count on content-classified page.',
+          },
+        ),
+      );
+    }
+
     // 5. Generic internal link anchor text (evaluate accessibleName so aria-label/title/img[alt] aren't falsely flagged; group per page)
     const genericLinks = ext.links.filter((link) => {
       if (link.linkType !== 'internal_http') return false;
@@ -301,6 +372,22 @@ export function analyzeOnPageSeo(pages: CrawledPageRecord[]): {
           }),
         );
       }
+    }
+  }
+
+  // Duplicate meta descriptions (grouped)
+  for (const [normDesc, urls] of descMap.entries()) {
+    if (urls.length >= 2) {
+      findings.push(
+        makeOnPageFinding('ONPAGE_DUPLICATE_META_DESCRIPTION', urls[0]!, {
+          url: urls[0]!,
+          sourcePagesSample: urls.slice(0, 10),
+          uniqueSourcePagesCount: urls.length,
+          rawOccurrencesCount: urls.length,
+          detectedValue: `Meta description "${normDesc.slice(0, 80)}" shared across ${urls.length} pages`,
+          expectedCondition: 'Each indexable page should have a unique meta description',
+        }),
+      );
     }
   }
 

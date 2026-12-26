@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   ConfidenceLevel,
   EvidenceProvenance,
   FindingSeverity,
@@ -19,7 +19,7 @@ export interface RubricVersionDefinition {
 export const RUBRIC_V4: RubricVersionDefinition = {
   version: '4.0.0',
   effectiveDate: '2026-01-01',
-  description: 'SEONEXA V4 internal auditing rubric (not an official Google ranking score)',
+  description: 'CERBOVANT V4 internal auditing rubric (not an official Google ranking score)',
   weights: {
     technical: 0.3,
     onpage: 0.3,
@@ -33,7 +33,7 @@ export const RUBRIC_V5: RubricVersionDefinition = {
   version: '5.0.0',
   effectiveDate: '2026-12-12',
   description:
-    'SEONEXA V5 precision-hardened auditing rubric with provenance, resource isolation, and root-cause grouping (not an official Google ranking score)',
+    'CERBOVANT V5 precision-hardened auditing rubric with provenance, resource isolation, and root-cause grouping (not an official Google ranking score)',
   weights: {
     technical: 0.3,
     onpage: 0.3,

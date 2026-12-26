@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
+import { SeonexaCubeMark } from '@/components/SeonexaLogo';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -38,13 +39,16 @@ export default function ForgotPasswordPage() {
   return (
     <div className="mx-auto max-w-md px-4 py-16">
       <div className="seonexa-card rounded-2xl p-6 space-y-4">
-        <div>
-          <h1 className="font-display text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            Password Recovery
-          </h1>
-          <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Enter your account email to request a password reset link.
-          </p>
+        <div className="flex items-center gap-2.5">
+          <SeonexaCubeMark size={28} />
+          <div>
+            <h1 className="font-display text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+              Password Recovery
+            </h1>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Enter your account email to request a password reset link.
+            </p>
+          </div>
         </div>
         <form onSubmit={handleSubmit} noValidate className="space-y-3 text-sm">
           <div className="space-y-1">
